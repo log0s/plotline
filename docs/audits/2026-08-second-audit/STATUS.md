@@ -1427,6 +1427,8 @@ Recon: `../../ops/2026-11-sleep-recon.md`. Execution report:
 `../../ops/2026-12-sleep-execute.md`. **Committed, not pushed, not deployed
 as of 2026-12-11.** Until Ryan pushes, production still runs
 `auto_stop_machines = off`.
+*Later (2026-12-11, 23:37Z): pushed and **deployed** at `08f83f0` (API v97,
+worker v89, Titiler v13). Suspend is live on both apps.*
 
 **Topology.** This replaces "two API machines" wherever an older row says it.
 
@@ -1453,7 +1455,7 @@ as of 2026-12-11.** Until Ryan pushes, production still runs
 | SL-1 | **New, open. Discovered, not fixed.** | **A deploy to a sleeping API does not start it, so its migrations wait for the next request.** flyctl skips launch for a suspended or stopped machine (`shouldSkipLaunch`, v0.4.123) and the job still passes. Migrations run only when the API boots (`entrypoint.sh`), while the always-on worker gets the new code at once. M10 accepted that window as "seconds"; it can now last until the next visitor. In that case a green run also doesn't prove that the new API image boots. In practice the `changes` job wakes the API about 2 minutes before the deploy, which makes this unlikely, not impossible. Until fixed: curl `/api/v1/health` after every push. Likely fix: do that in `deploy-api`. |
 | SL-2 | **New, open. Inferred, not observed.** | **The first search after a resume may get a 503.** The Redis clients have no retries (`Retry(NoBackoff(), 0)`, checked on both clients) and no health check, so a socket that died during sleep surfaces as an error. The limiter on `POST /geocode` and `POST /parcels/{id}/timeline` fails closed, which turns that error into a 503. Reads fail open. The database pool is covered by `pool_pre_ping`. Score it during the cold-load test. Likely fix: a retry on the clients in `db.py`. |
 | SL-3 | **New, open. Inferred from Fly's docs.** | **`fly ssh` work on the API machine no longer keeps it awake.** The proxy counts only its own traffic, so it can suspend the API under a running script, and the API may already be asleep when the session starts. Earlier sweeps ran on this machine (`../2026-08-m4-ledger/SWEEP-PROMPT-1.md`). Run scripts on `plotline-worker` instead: same image, always on. |
-| SL-4 | **Resolved by the commit that adds this row (`fix(timeline): keep finished requests finished`, 2026-12-11). Committed, not deployed.** | **Janitor revival.** The janitor (O2) failed a request, then the request's Celery message arrived and `_run_timeline_inner` set it back to `processing` without checking. Reproduced on local Postgres and Celery: a 3-hour-old request ended `complete` while still carrying "Stranded: worker died mid-task". If a re-POST had already created a replacement, the old message crashed on `uq_timeline_requests_parcel_inflight` instead. Now a terminal status is final: `update_timeline_request_status` re-reads the row under a lock and refuses. That also covers redelivery of a `complete` or `partial` request, and four other writes with the same bug: the final status write, both error handlers, and the stale takeover. 7 tests; 5 mutations, all caught. **Cost, accepted:** a request that waited out a worker outage longer than 45 minutes used to finish late; now it stays failed until someone visits again. Clients had already been told it failed, so finishing it silently was the worse outcome. |
+| SL-4 | **Resolved by the commit that adds this row (`fix(timeline): keep finished requests finished`, 2026-12-11). Committed, not deployed.** *Later (2026-12-11): that commit is `08f83f0`, deployed 23:37Z on the API and both worker machines. The guard has not fired in production yet.* | **Janitor revival.** The janitor (O2) failed a request, then the request's Celery message arrived and `_run_timeline_inner` set it back to `processing` without checking. Reproduced on local Postgres and Celery: a 3-hour-old request ended `complete` while still carrying "Stranded: worker died mid-task". If a re-POST had already created a replacement, the old message crashed on `uq_timeline_requests_parcel_inflight` instead. Now a terminal status is final: `update_timeline_request_status` re-reads the row under a lock and refuses. That also covers redelivery of a `complete` or `partial` request, and four other writes with the same bug: the final status write, both error handlers, and the stale takeover. 7 tests; 5 mutations, all caught. **Cost, accepted:** a request that waited out a worker outage longer than 45 minutes used to finish late; now it stays failed until someone visits again. Clients had already been told it failed, so finishing it silently was the worse outcome. |
 | SL-5 | **New, open. Report only, by instruction.** | **The silent 202.** `.delay()` succeeds with no worker running, so `POST /parcels/{id}/timeline` returns 202 for work nothing is doing (observed locally: 202, queue length 1, no worker). **It is a delay** when the worker comes back before the row has been untouched for 45 minutes: the message waits in Redis with no expiry, then runs. **It is a loss** when (a) the worker boots after 45 minutes, because the janitor fails the row before the message is read; or (b) Redis loses the queue, in which case the row sits `queued` until the janitor or a re-POST fails it. A re-POST after 45 minutes fails the old request but queues a new one, so the work moves rather than disappears. Before SL-4, case (a) was a delay; now it is a visible failure. The worker being always on keeps this rare, which is the assumption to revisit before the worker is ever allowed to sleep. |
 | SL-6 | **New, open. Discovered, not fixed.** | **A redelivered run keeps its old timestamp, so it can be declared dead while running.** Setting `processing` on a row that is already `processing` changes nothing, so SQLAlchemy sends no UPDATE and `updated_at` stays at the first delivery (checked on local Postgres). After a hard worker kill, Redis returns the message about 60 minutes after first delivery, past the 45-minute limit. A re-POST during that second run therefore fails it and starts a duplicate pipeline. SL-4 stops the first run from overwriting the failed status, but both still do the work. Likely fix: set `updated_at` explicitly at task start. |
 
@@ -1482,6 +1484,24 @@ as of 2026-12-11.** Until Ryan pushes, production still runs
   machines, plus active minutes. This session's range is **$8.80 to $10.50**.
   Above $11 falsifies it, and the first suspect is bot traffic keeping the API
   awake. Always-on API and Titiler would add about $12.50 combined.
+- **OBSERVED (CI, run `48899091044`, push of `08f83f0`): confirmed.** `test`
+  (788 passed), `deploy-api`, `deploy-worker` and `deploy-titiler` passed;
+  `test-frontend` skipped. API and Titiler show 1 machine each with
+  `suspend` / `true` / `0`; the worker shows 2. Titiler's digest is unchanged.
+- **OBSERVED (suspend, 2026-12-11):** Fly suspended Titiler at 23:41:31Z and
+  the API at 23:43:42Z, about 6 minutes after the deploy. Each resumed in
+  about 0.5 s, with no boot or migration lines, so these were resumes and not
+  cold starts.
+- **OBSERVED (cold first load, 23:51:45Z, one run):** `featured` 2.53 +
+  `imagery` 2.87 + tile 3.31 = **8.7 s**. **Verdict: confirmed, but at the top
+  of the 4.5 to 9 s range and well above the 6 s estimate.** `featured` is
+  inside its 1 to 3 s. Warm, straight after: 0.41 + 0.80 + 0.21 = 1.4 s.
+  - The two resumes explain only about 1 s of it. `imagery` was about 2 s
+    slower than warm, and only a 243 ms token mint is visible in the logs. A
+    cold Neon is the likely rest, not confirmed.
+  - Titiler had restarted at the deploy, so its file cache was empty. Later
+    runs may be faster. Two more runs are due before this is settled.
+  - Cold start (12 to 20 s) and the invoice are **not scored yet**.
 
 ## Accepted, with reasons
 
