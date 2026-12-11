@@ -13,6 +13,12 @@ on:
         type: boolean
         default: true
 
+# GITHUB_TOKEN gets checkout's read and nothing else (security audit SEC-19).
+# Every step here either reads the repo or talks to Fly with its own token;
+# paths-filter diffs with git on push events, so it needs no API scope.
+permissions:
+  contents: read
+
 # flyctl runs holding FLY_API_TOKEN, so the binary is pinned and checked
 # before it executes. superfly/flyctl-actions/setup-flyctl resolved `latest`
 # and verified no checksum (security audit SEC-19). Bump both together: the

@@ -93,3 +93,12 @@ def test_each_deploy_job_uses_its_own_app_scoped_token() -> None:
         assert _TOKEN_REF.findall(deploy) == [secret], name
     for path in sorted(_WORKFLOWS.glob("*.yml")):
         assert "secrets.FLY_API_TOKEN" not in path.read_text(), path.name
+
+
+@pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
+def test_workflow_token_is_read_only() -> None:
+    """SEC-19: GITHUB_TOKEN gets contents: read, and no job widens it."""
+    for path in sorted(_WORKFLOWS.glob("*.yml")):
+        text = path.read_text()
+        assert re.search(r"^permissions:\n  contents: read\n(?!  )", text, re.M), path.name
+        assert not re.search(r"^ +permissions:", text, re.M), path.name
