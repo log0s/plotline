@@ -102,3 +102,16 @@ def test_workflow_token_is_read_only() -> None:
         text = path.read_text()
         assert re.search(r"^permissions:\n  contents: read\n(?!  )", text, re.M), path.name
         assert not re.search(r"^ +permissions:", text, re.M), path.name
+
+
+_DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
+_IMAGE_REF = re.compile(r"^(?:FROM\s+|COPY --from=)(\S+)", re.M)
+
+
+@pytest.mark.skipif(not _DOCKERFILE_FLY.exists(), reason=f"{_DOCKERFILE_FLY} not present")
+def test_fly_base_images_are_pinned_by_digest() -> None:
+    """SEC-19: a rebuild must not re-resolve a tag to different bytes."""
+    refs = _IMAGE_REF.findall(_DOCKERFILE_FLY.read_text())
+    assert len(refs) == 2, refs
+    for ref in refs:
+        assert re.search(r"@sha256:[0-9a-f]{64}$", ref), ref
