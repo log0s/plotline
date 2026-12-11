@@ -4,6 +4,8 @@
 #
 
 app = 'plotline-titiler'
+# CI deploys this app with FLY_TOKEN_TITILER, a deploy token scoped to this
+# app only (SEC-19). It expires 2027-12-11; renew before then.
 primary_region = 'lax'
 
 [build]

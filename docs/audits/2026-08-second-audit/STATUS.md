@@ -1024,6 +1024,12 @@ checked: reverting only `deploy-api` turns it red).
   `fly.titiler.toml` is unchanged. A `workflow_dispatch` run can't cover
   it either, because its `if:` has no dispatch clause. So `FLY_TOKEN_TITILER`
   stays unexercised until a push touches `fly.titiler.toml`.
+  *Later (2026-12-11, before the push): on Ryan's call, a follow-up commit
+  adds a comment to `fly.titiler.toml` so that Titiler is covered too.
+  **PREDICTION (push through that commit):** `test`, `deploy-api`,
+  `deploy-worker` **and** `deploy-titiler` all run and pass, each on its own
+  secret. Titiler redeploys the same digest-pinned image (`5b739117…`), so
+  nothing about the running Titiler changes except a new release number.*
 - **Discovered: `fly tokens create … | gh secret set X` writes an empty
   secret when flyctl fails.** On the first attempt flyctl's session had
   expired, and `gh secret set` still ran on the empty stdin and created all
