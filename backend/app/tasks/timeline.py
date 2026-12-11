@@ -1548,8 +1548,14 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
         county = parcel.county
         normalized_address = parcel.normalized_address or parcel.address
 
-        # Transition to processing
-        imagery_service.update_timeline_request_status(db, request, "processing")
+        # A late message for a finished request stops here. Running it would
+        # revive a row clients have already been told is final.
+        if not imagery_service.update_timeline_request_status(db, request, "processing"):
+            return {
+                "status": request.status,
+                "timeline_request_id": timeline_request_id,
+                "total_items": 0,
+            }
 
         # What this parcel is eligible for, intersected with what the request
         # declared. The declared scope is intent; eligibility is fact, and a
@@ -1718,7 +1724,7 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
                         "failed_sources": failed_sources,
                     },
                 )
-            imagery_service.update_timeline_request_status(
+            if not imagery_service.update_timeline_request_status(
                 db,
                 request,
                 status,
@@ -1727,7 +1733,8 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
                     if status == "failed"
                     else None
                 ),
-            )
+            ):
+                status = request.status
 
     logger.info(
         "Timeline request finished",

@@ -361,7 +361,9 @@ def get_or_create_timeline_request(
         update_timeline_request_status(
             db, existing, "failed", error_message="Worker never completed the request"
         )
-        existing = None
+        # Anything else means the run finished after we read it: reuse that.
+        if existing.status == "failed":
+            existing = None
 
     if existing is not None:
         logger.debug(
@@ -518,14 +520,34 @@ def update_timeline_request_status(
     request: TimelineRequest,
     status: str,
     error_message: str | None = None,
-) -> None:
-    """Update the parent timeline request status."""
+) -> bool:
+    """Move a request to ``status``. Returns False, writing nothing, if it has finished.
+
+    A terminal status is final. The row and its Celery message run on separate
+    clocks, so the janitor or a stale takeover can fail a request whose message
+    is still in Redis, or whose task is still running. The row is re-read under
+    a lock because the caller's copy can predate that.
+    """
+    db.refresh(request, attribute_names=["status"], with_for_update=True)
+    if request.status in _TERMINAL_REQUEST_STATUSES:
+        logger.warning(
+            "Ignored a status change on a finished timeline request",
+            extra={
+                "request_id": str(request.id),
+                "status": request.status,
+                "ignored_status": status,
+            },
+        )
+        db.commit()
+        return False
+
     request.status = status
     if status in _TERMINAL_REQUEST_STATUSES:
         request.completed_at = datetime.now(tz=UTC)
     if error_message:
         request.error_message = redact(error_message)
     db.commit()
+    return True
 
 
 def aggregate_request_status(tasks: Iterable[tuple[str, str]]) -> tuple[str, list[str]]:

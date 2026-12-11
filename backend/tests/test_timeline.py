@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded  # noqa: I001
+from sqlalchemy import text
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.parcels import TimelineRequest
 from app.services import usgs_topo as topo_service
@@ -1424,6 +1427,159 @@ async def test_run_timeline_all_sources_failed_marks_request_failed() -> None:
     statuses = [c[0][2] for c in status_calls]
     assert "processing" in statuses
     assert "failed" in statuses
+
+
+# ── Terminal request statuses are final ───────────────────────────────────────
+
+
+def _seed_request(
+    sessions: sessionmaker[Session], status: str, *, age_minutes: int = 0
+) -> uuid.UUID:
+    stamp = datetime.now(UTC) - timedelta(minutes=age_minutes)
+    parcel_id, request_id = uuid.uuid4(), uuid.uuid4()
+    with sessions() as db:
+        db.execute(
+            text(
+                "INSERT INTO parcels (id, address, latitude, longitude)"
+                " VALUES (:id, '1 Late St', 39.7, -104.9)"
+            ),
+            {"id": parcel_id.hex},
+        )
+        db.add(
+            TimelineRequest(
+                id=request_id,
+                parcel_id=parcel_id,
+                status=status,
+                sources=["usgs_topo"],
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        db.commit()
+    return request_id
+
+
+def _request_row(sessions: sessionmaker[Session], request_id: uuid.UUID) -> tuple[Any, ...]:
+    with sessions() as db:
+        row = db.execute(
+            text(
+                "SELECT status, error_message, completed_at, updated_at"
+                " FROM timeline_requests WHERE id = :id"
+            ),
+            {"id": request_id.hex},
+        ).one()
+    return tuple(row)
+
+
+@pytest.mark.asyncio
+async def test_late_message_does_not_revive_a_janitor_failed_request(
+    committing_db: sessionmaker[Session],
+) -> None:
+    from app.services.imagery import sweep_stranded_work
+    from app.tasks.timeline import _run_timeline_inner
+
+    request_id = _seed_request(committing_db, "queued", age_minutes=180)
+    with committing_db() as db:
+        assert sweep_stranded_work(db) == (1, 0)
+    before = _request_row(committing_db, request_id)
+    assert before[:2] == ("failed", "Stranded: worker died mid-task (janitor)")
+
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch("app.tasks.timeline._fetch_usgs_topo", new_callable=AsyncMock) as fetch,
+    ):
+        result = await _run_timeline_inner(str(request_id))
+
+    assert result["status"] == "failed"
+    fetch.assert_not_called()
+    assert _request_row(committing_db, request_id) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["complete", "partial"])
+async def test_redelivered_message_does_not_rerun_a_finished_request(
+    committing_db: sessionmaker[Session], status: str
+) -> None:
+    """A worker killed between the final commit and the ack gets its message back."""
+    from app.tasks.timeline import _run_timeline_inner
+
+    request_id = _seed_request(committing_db, status)
+    before = _request_row(committing_db, request_id)
+
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch("app.tasks.timeline._fetch_usgs_topo", new_callable=AsyncMock) as fetch,
+    ):
+        await _run_timeline_inner(str(request_id))
+
+    fetch.assert_not_called()
+    assert _request_row(committing_db, request_id) == before
+
+
+@pytest.mark.asyncio
+async def test_run_that_outlives_its_takeover_leaves_the_request_failed(
+    committing_db: sessionmaker[Session],
+) -> None:
+    from app.services.imagery import update_timeline_request_status
+    from app.tasks.timeline import _run_timeline_inner
+
+    request_id = _seed_request(committing_db, "queued")
+
+    async def taken_over(*_args: object) -> int:
+        with committing_db() as db:
+            request = db.get(TimelineRequest, request_id)
+            assert request is not None
+            assert update_timeline_request_status(db, request, "failed", error_message="taken over")
+        return 1
+
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch("app.tasks.timeline._fetch_usgs_topo", side_effect=taken_over),
+    ):
+        result = await _run_timeline_inner(str(request_id))
+
+    assert result["status"] == "failed"
+    assert _request_row(committing_db, request_id)[:2] == ("failed", "taken over")
+
+
+@pytest.mark.parametrize("error", [SoftTimeLimitExceeded(), RuntimeError("close failed")])
+def test_error_after_completion_does_not_fail_the_request(
+    committing_db: sessionmaker[Session], error: Exception
+) -> None:
+    """_run_timeline closes its clients after the final commit, and that can raise."""
+    from app.tasks.timeline import fetch_imagery_timeline
+
+    request_id = _seed_request(committing_db, "complete")
+
+    with (
+        patch("app.tasks.timeline.asyncio.run", side_effect=error),
+        patch("app.tasks.timeline._run_timeline", new=MagicMock()),
+        patch("app.db.SessionLocal", committing_db),
+        pytest.raises(type(error)),
+    ):
+        fetch_imagery_timeline(str(request_id))
+
+    assert _request_row(committing_db, request_id)[:2] == ("complete", None)
+
+
+def test_takeover_reuses_a_request_that_finished_after_it_was_read(
+    committing_db: sessionmaker[Session],
+) -> None:
+    from app.services import imagery
+
+    request_id = _seed_request(committing_db, "processing", age_minutes=180)
+
+    with committing_db() as db:
+        stale = db.get(TimelineRequest, request_id)
+        assert stale is not None
+        db.execute(
+            text("UPDATE timeline_requests SET status = 'complete' WHERE id = :id"),
+            {"id": request_id.hex},
+        )
+        with patch.object(imagery, "_find_reusable_request", return_value=stale):
+            request, created = imagery.get_or_create_timeline_request(db, stale.parcel_id)
+
+    assert (request.id, request.status, created) == (request_id, "complete", False)
 
 
 # ── _fetch_usgs_topo ──────────────────────────────────────────────────────────

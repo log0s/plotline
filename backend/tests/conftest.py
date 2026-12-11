@@ -19,10 +19,11 @@ import uuid
 from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 # `scripts/` is a sibling of `backend/`, not a child, and the script tests load
@@ -54,6 +55,13 @@ _test_engine = create_engine(
     _SQLITE_URL,
     connect_args={"check_same_thread": False},
 )
+
+
+@event.listens_for(_test_engine, "connect")
+def _register_postgis_shims(dbapi_connection: Any, _record: object) -> None:
+    """Loading a Parcel selects AsEWKB(point); test parcels have no point."""
+    dbapi_connection.create_function("AsEWKB", 1, lambda value: value)
+
 
 _TestSessionLocal = sessionmaker(
     bind=_test_engine,
