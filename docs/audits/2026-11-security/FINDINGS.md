@@ -301,6 +301,20 @@ scope for this batch.
 (push of `8c8e297`): `flyctl.tgz: OK` in `deploy-api` and `deploy-worker`
 too. `VERIFY-PUSH-8c8e297.md`.
 
+**Later (2026-12-11): token half resolved and deployed** in `2ec7a34`
+(plus `7de07a7`, which forced the Titiler deploy). Each job reads its own
+app-scoped deploy token (`FLY_TOKEN_API` / `_WORKER` / `_TITILER`, expiring
+2027-12-11). Run `48828378637` passed all three deploy jobs on the new
+secrets. Ryan revoked the shared org token and deleted `FLY_API_TOKEN`
+the same day.
+
+**Later (2026-12-11): `permissions:` resolved** in `31c7458`, committed,
+**not pushed**. Top-level `permissions: contents: read`, with no
+job-level overrides. The repo default, UNVERIFIED above, reads `read`
+(`gh api …/actions/permissions/workflow`). So this narrows the token
+from read-all to contents-read; it does not take away a write grant.
+Base-image digests are still open.
+
 ---
 
 ## SEC-20 · LOW-MEDIUM · The API/worker image trusts the compromised emSign chain and has not been rebuilt since 2026-09-07
