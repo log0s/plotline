@@ -1354,6 +1354,10 @@ maplibre 4/5 and vite 5/6.
     Node 18+, and the Pages Node version has not been checked. A failed
     Pages build leaves the previous deploy serving, and it would show as
     a failed check.
+    *(Checked before the push: `frontend/.nvmrc` pins `20`, which Pages
+    honours, inside vite 6's `^18 || ^20 || >=22`. The risk is mostly
+    retired. It remains only if the Pages project overrides
+    `NODE_VERSION`.)*
   - All 38 npm alerts move to `fixed` within minutes. Dependabot closes
     the npm PRs (#12–#16, #18–#21, #23, #24) within a day.
   - A headless smoke of `plotline.land/explore/<hudson-yards>`, with
