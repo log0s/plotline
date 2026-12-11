@@ -1210,6 +1210,28 @@ or the old `COPY --from=<image>` form).
 - Existing pip/npm Dependabot security PRs are unaffected: the new file has
   no entry for those ecosystems.
 
+**Observed (2026-12-11, push of `801fec6`):**
+
+- **CI, run `48844462129`: confirmed.** `test`, `deploy-api`,
+  `deploy-worker` passed; Titiler and `test-frontend` skipped. API v92,
+  worker v84; `/health` and `GH_SHA` on both worker machines report
+  `801fec6`. Both builds log `FROM` lines naming exactly `5b5fe805…` and
+  `77280f2f…`. "Layers above the uv copy unchanged in content":
+  **unobserved** (no layer diff was taken; the local `f51d8564…` binary
+  match is the evidence).
+- **Dependabot first run, Actions run `48844469912` (job `1781196572`):
+  confirmed.** It started 2 s after the push and parsed `Dockerfile.fly`.
+  It checked exactly `python 3.12-slim` and `astral-sh/uv 0.11`, applied
+  both ignore conditions from `.github/dependabot.yml`, and logged `Latest
+  version is 3.12-slim` / `0.11` and `No update needed` for each. No PR
+  opened: the highest Dependabot PR is still #28, and none are for docker.
+  Settled by the log, previously unconfirmed: anonymous public ghcr.io
+  access works, and `skipping cooldown for astral-sh/uv:0.11` (no ghcr
+  publication date) holds as the source reading said.
+- **Digest-refresh prediction: still open**, check due 2027-01-08 (see
+  above). The run shows the ignore keeps `3.12-slim` as the target tag. It
+  does not yet show a digest-only PR, because the digest is current.
+
 ## Accepted, with reasons
 
 - **The SAS wait budgets now bound elapsed time, not sleep time.**
