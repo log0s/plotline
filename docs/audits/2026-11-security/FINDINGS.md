@@ -319,6 +319,10 @@ Base-image digests are still open.
 of `738ec5d`): every job's token is `Contents: read` plus GitHub's
 mandatory `Metadata: read`, and all jobs that ran passed.
 
+**Later (2026-12-11): base-image digests resolved** in `be2e297`,
+committed, **not pushed**. `Dockerfile.fly` pins `python:3.12-slim` and
+`uv:0.11` by index digest. Every part of the fix sketch is now in code.
+
 ---
 
 ## SEC-20 · LOW-MEDIUM · The API/worker image trusts the compromised emSign chain and has not been rebuilt since 2026-09-07
