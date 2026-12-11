@@ -1358,6 +1358,27 @@ maplibre 4/5 and vite 5/6.
     honours, inside vite 6's `^18 || ^20 || >=22`. The risk is mostly
     retired. It remains only if the Pages project overrides
     `NODE_VERSION`.)*
+- **OBSERVED (pushed 2026-12-11, `d074761`, run `48874774343`):**
+  - CI jobs: **confirmed.** `changes`, `test`, `test-frontend` (19 passed
+    + 1 expected fail), `deploy-api` (v95) and `deploy-worker` (v87)
+    succeeded; `deploy-titiler` skipped. `/health` reports `d074761`.
+    **Deviation, test count:** CI ran 780 passed, not 768. The local run
+    skipped 12 Postgres-only tests that CI runs, so 768 was the wrong
+    number to predict. No test is missing.
+  - Cloudflare Pages: **confirmed.** The check on `d074761` succeeded,
+    and plotline.land serves a new bundle that contains maplibre
+    `5.24.1`.
+  - npm alerts: **confirmed.** All 65 npm alerts (the 38 open ones plus
+    earlier ones) are `fixed`; 0 alerts of any ecosystem are open.
+  - Dependabot PRs: **pending.** All of #12–#16, #18–#21, #23 and #24 are
+    still open about 10 minutes after the push. The prediction allows a
+    day.
+  - Production smoke (GET-only): **confirmed.** On
+    `/explore/<hudson-yards>`: 0 page errors, 96 tiles OK / 0 bad, a
+    Landsat switch (+30 tiles), and Compare with 2 maps. The 6 console
+    errors are exactly the 6 POSTs the harness blocked (timeline, 2
+    imagery warmups, 3 Cloudflare RUM beacons). The page loaded without
+    them.
   - All 38 npm alerts move to `fixed` within minutes. Dependabot closes
     the npm PRs (#12–#16, #18–#21, #23, #24) within a day.
   - A headless smoke of `plotline.land/explore/<hudson-yards>`, with
