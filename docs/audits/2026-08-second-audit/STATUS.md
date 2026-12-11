@@ -1421,6 +1421,60 @@ maplibre 4/5 and vite 5/6.
   - The primary-wins fix is **deployed**. The Navy Yard black corner
     is still open.
 
+## Sleep: suspend and single machines (2026-12-11)
+
+Recon: `../../ops/2026-11-sleep-recon.md`. Execution report:
+`../../ops/2026-12-sleep-execute.md`. **Committed, not pushed, not deployed
+as of 2026-12-11.** Until Ryan pushes, production still runs
+`auto_stop_machines = off`.
+
+**Topology.** This replaces "two API machines" wherever an older row says it.
+
+- **API and Titiler: 1 machine each, on suspend**
+  (`min_machines_running = 0`). Ryan scaled both by CLI on 2026-12-11;
+  `fly scale show` confirms 1 and 1.
+- **The count lives in Fly, not in `fly.toml`.** It is held by
+  `fly scale count 1`, plus `--ha=false` on both deploy commands in
+  `deploy.yml`. flyctl adds a machine only to a process group that has none,
+  so a normal deploy keeps 1. `--ha=false` covers a deploy from zero, which
+  would otherwise create two (read in flyctl v0.4.123's source, the version
+  CI pins).
+- **Worker: always on, plus its stopped standby (O7).** It is not on suspend
+  because Fly wakes machines only on HTTP traffic, and Celery receives none.
+  Its deploy command has no `--ha=false`, on purpose. Fly's docs say flyctl
+  v0.5.15 and later no longer creates standbys, so once CI's pin passes that
+  version, a destroyed standby will not come back on deploy.
+- **Accepted: every API or Titiler deploy is now a short outage.** There is
+  no second machine to serve while the only one restarts. The site no longer
+  needs to be always on, which is the assumption this accept rests on.
+
+| # | Status | Where it stands |
+|---|---|---|
+| SL-1 | **New, open. Discovered, not fixed.** | **A deploy to a sleeping API does not start it, so its migrations wait for the next request.** flyctl skips launch for a suspended or stopped machine (`shouldSkipLaunch`, v0.4.123) and the job still passes. Migrations run only when the API boots (`entrypoint.sh`), while the always-on worker gets the new code at once. M10 accepted that window as "seconds"; it can now last until the next visitor. In that case a green run also doesn't prove that the new API image boots. In practice the `changes` job wakes the API about 2 minutes before the deploy, which makes this unlikely, not impossible. Until fixed: curl `/api/v1/health` after every push. Likely fix: do that in `deploy-api`. |
+| SL-2 | **New, open. Inferred, not observed.** | **The first search after a resume may get a 503.** The Redis clients have no retries (`Retry(NoBackoff(), 0)`, checked on both clients) and no health check, so a socket that died during sleep surfaces as an error. The limiter on `POST /geocode` and `POST /parcels/{id}/timeline` fails closed, which turns that error into a 503. Reads fail open. The database pool is covered by `pool_pre_ping`. Score it during the cold-load test. Likely fix: a retry on the clients in `db.py`. |
+| SL-3 | **New, open. Inferred from Fly's docs.** | **`fly ssh` work on the API machine no longer keeps it awake.** The proxy counts only its own traffic, so it can suspend the API under a running script, and the API may already be asleep when the session starts. Earlier sweeps ran on this machine (`../2026-08-m4-ledger/SWEEP-PROMPT-1.md`). Run scripts on `plotline-worker` instead: same image, always on. |
+
+- **PREDICTION (CI, push of this batch):** production is on `5cf4832`, and the
+  diff touches `backend/**`, `fly.toml` and `fly.titiler.toml`. So `test`
+  (788 passed: 781 + 7 new), `deploy-api`, `deploy-worker` and
+  `deploy-titiler` run and pass; `test-frontend` skips. Afterwards API and
+  Titiler each show 1 machine with `suspend`, and the worker still shows 2.
+  Titiler keeps the same image digest.
+- **PREDICTION (cold first load, Hudson Yards):** measured as `featured` +
+  `imagery` + first tile, run in sequence by the script in the report. Warm
+  baseline, 2026-12-11: 0.38 + 1.28 + 2.29 = **3.9 s**.
+  - Both apps resumed from suspend, Neon asleep: **about 6 s, range 4.5 to
+    9 s**. `featured` alone takes 1 to 3 s.
+  - Both cold-started (first load after a deploy, or a discarded snapshot):
+    **12 to 20 s**.
+  - The Neon share is a guess: its wake time has not been measured.
+- **PREDICTION (Fly invoice, first full month, January 2027):** Ryan's
+  estimate is **about $9**. Breakdown: worker about $8.30 (1 GB shared-1x at
+  Fly's lax price, 31 days), plus $0.15/GB-month of rootfs for sleeping
+  machines, plus active minutes. This session's range is **$8.80 to $10.50**.
+  Above $11 falsifies it, and the first suspect is bot traffic keeping the API
+  awake. Always-on API and Titiler would add about $12.50 combined.
+
 ## Accepted, with reasons
 
 - **The SAS wait budgets now bound elapsed time, not sleep time.**
@@ -1521,6 +1575,9 @@ maplibre 4/5 and vite 5/6.
 - **M10, worker-ahead-of-schema.** Migrations to date are additive, the window
   is seconds, and closing it means serializing two deploy jobs to prevent a
   failure that has not occurred.
+  *Later (2026-12-11): "the window is seconds" stops being true once the API
+  sleeps. A deploy to a suspended API leaves it stopped, so the window lasts
+  until the next request. See SL-1.*
 - **M5, worker half.** The sync persist phase stalls sibling coroutines but
   cannot deadlock; at one worker it costs seconds per run.
 - **L6, TNM pagination.** The audit never verified that a real quad exceeds
