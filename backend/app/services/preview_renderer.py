@@ -30,6 +30,24 @@ from app.services.titiler import titiler_params
 logger = logging.getLogger(__name__)
 
 
+def decode_tile(content: bytes) -> Image.Image:
+    """Decode a Titiler PNG (alpha marks out-of-footprint pixels) as RGBA."""
+    return Image.open(BytesIO(content)).convert("RGBA")
+
+
+def composite_tiles(tiles: list[Image.Image], width: int, height: int) -> Image.Image:
+    """Flatten ``tiles`` in order onto a black canvas and return it as RGB.
+
+    Each tile is painted *over* the canvas, so a transparent pixel shows
+    whatever lies beneath and, where two tiles are both opaque, the later
+    tile wins. Flattened to RGB because JPEG has no alpha channel.
+    """
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 255))
+    for tile in tiles:
+        canvas = Image.alpha_composite(canvas, tile)
+    return canvas.convert("RGB")
+
+
 def _bbox_around(
     lat: float,
     lng: float,
@@ -127,7 +145,7 @@ async def render_preview(
                 resp.text[:200],
             )
             return None
-        return Image.open(BytesIO(resp.content)).convert("RGBA")
+        return decode_tile(resp.content)
 
     async with httpx.AsyncClient(timeout=60) as client:
         tiles = await asyncio.gather(*(_fetch_tile(client, url) for url in cog_urls))
@@ -137,13 +155,10 @@ async def render_preview(
         logger.error("All Titiler renders failed for %s", loc.slug)
         return None
 
-    # Paint tiles primary-first onto a black canvas; alpha_composite fills
-    # transparent (out-of-footprint) pixels from each subsequent tile. Flatten
-    # to RGB before JPEG save since JPEG has no alpha channel.
-    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 255))
-    for tile in valid_tiles:
-        canvas = Image.alpha_composite(canvas, tile)
-    rgb = canvas.convert("RGB")
+    # Primary first, mosaic components after: components fill the primary's
+    # transparent (out-of-footprint) pixels, and also overwrite it where both
+    # are opaque (see composite_tiles and STATUS.md).
+    rgb = composite_tiles(valid_tiles, width, height)
 
     out_dir = os.path.join(settings.static_dir, "featured")
     os.makedirs(out_dir, exist_ok=True)
