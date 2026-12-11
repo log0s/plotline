@@ -1084,6 +1084,13 @@ checked: reverting only `deploy-api` turns it red).
     exactly as run `48828378637` did, and the API keeps serving. A
     deviation would mean something outside the repo held this token, and
     that something would start failing with Fly auth errors.
+  - **Observed (2026-12-11):** Ryan revoked it. `fly tokens list -a
+    log0s-plotline-api` shows `REVOKED AT 2026-12-11 16:52:15 UTC`;
+    `gha-api` is the only live token on the app, and `/api/v1/health`
+    returns 200 afterwards. **Verdict: confirmed so far, partly unobserved.**
+    The CI half (the next `deploy-api` passes) waits for the next push that
+    touches `backend/**`. Anything outside the repo that held the token
+    would only show itself when it next tries to use it.
 
 ## Accepted, with reasons
 
