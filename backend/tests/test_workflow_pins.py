@@ -105,13 +105,20 @@ def test_workflow_token_is_read_only() -> None:
 
 
 _DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
-_IMAGE_REF = re.compile(r"^(?:FROM\s+|COPY --from=)(\S+)", re.M)
+_FROM = re.compile(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
+_COPY_FROM = re.compile(r"^COPY\s+--from=(\S+)", re.M | re.I)
 
 
 @pytest.mark.skipif(not _DOCKERFILE_FLY.exists(), reason=f"{_DOCKERFILE_FLY} not present")
 def test_fly_base_images_are_pinned_by_digest() -> None:
-    """SEC-19: a rebuild must not re-resolve a tag to different bytes."""
-    refs = _IMAGE_REF.findall(_DOCKERFILE_FLY.read_text())
-    assert len(refs) == 2, refs
-    for ref in refs:
-        assert re.search(r"@sha256:[0-9a-f]{64}$", ref), ref
+    """SEC-19: a rebuild must not re-resolve a tag to different bytes.
+
+    Images come in only through FROM, because Dependabot reads nothing else."""
+    text = _DOCKERFILE_FLY.read_text()
+    froms = _FROM.findall(text)
+    assert len(froms) == 2, froms
+    for image, _ in froms:
+        assert re.search(r"@sha256:[0-9a-f]{64}$", image), image
+    stages = {stage for _, stage in froms if stage}
+    for source in _COPY_FROM.findall(text):
+        assert source in stages, f"COPY --from={source} is not a named stage"

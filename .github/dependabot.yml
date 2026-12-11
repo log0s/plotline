@@ -1,0 +1,16 @@
+# Digest refreshes for Dockerfile.fly's pinned base images (security audit
+# SEC-19/SEC-20): when python:3.12-slim or uv:0.11 is re-pushed with patched
+# bytes, Dependabot opens a PR moving the digest. Tag moves (3.13-slim, uv
+# 0.12) are ignored: those are upgrades for a person to plan, not refreshes.
+# Covers FROM lines in Dockerfile.fly only; backend/Dockerfile is local dev.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
