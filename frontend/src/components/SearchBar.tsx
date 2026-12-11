@@ -37,11 +37,7 @@ const EXAMPLE_ADDRESSES: { address: string; lat: number; lon: number }[] = [
   },
 ];
 
-export function SearchBar({
-  onSearch,
-  isLoading,
-  error,
-}: SearchBarProps) {
+export function SearchBar({ onSearch, isLoading, error }: SearchBarProps) {
   const [value, setValue] = useState("");
   const [highlightIndex, setHighlightIndex] = useState(-1);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -105,14 +101,10 @@ export function SearchBar({
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightIndex((prev) =>
-        prev < totalItems - 1 ? prev + 1 : 0,
-      );
+      setHighlightIndex((prev) => (prev < totalItems - 1 ? prev + 1 : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightIndex((prev) =>
-        prev > 0 ? prev - 1 : totalItems - 1,
-      );
+      setHighlightIndex((prev) => (prev > 0 ? prev - 1 : totalItems - 1));
     } else if (e.key === "Escape") {
       setShowSuggestions(false);
       setHighlightIndex(-1);

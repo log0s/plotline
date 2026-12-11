@@ -54,7 +54,8 @@ function makeTimeoutSignal(ms: number): AbortSignal {
   }
   const controller = new AbortController();
   setTimeout(
-    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    () =>
+      controller.abort(new DOMException("Request timed out", "TimeoutError")),
     ms,
   );
   return controller.signal;
