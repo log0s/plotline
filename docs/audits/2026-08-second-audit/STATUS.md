@@ -1411,6 +1411,15 @@ maplibre 4/5 and vite 5/6.
     prefixes `ee8492fe049b5df4` and `88dcdb7b81748a12`. The other four
     stay `597c0784…`, `bde07110…`, `0a3903b8…` and `9f2850b3…`.
   - No DB change: `preview_image_url` values are the same paths.
+- **OBSERVED (pushed 2026-12-11, `5cf4832`, run `48886718418`):**
+  - CI: **confirmed.** `changes`, `test` (781 passed), `test-frontend`,
+    `deploy-api` and `deploy-worker` succeeded; `deploy-titiler`
+    skipped. Cloudflare Pages succeeded. `/health` reports `5cf4832`.
+  - Live JPEGs: **confirmed.** All six served hashes match the
+    prediction exactly: hudson-yards `ee8492fe049b5df4` and navy-yard
+    `88dcdb7b81748a12` are new; the other four are unchanged.
+  - The primary-wins fix is **deployed**. The Navy Yard black corner
+    is still open.
 
 ## Accepted, with reasons
 
