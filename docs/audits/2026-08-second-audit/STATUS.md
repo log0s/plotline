@@ -455,7 +455,7 @@ geometry rows above; it was correct then and is stale now.
 | SEC-7 Task rows / Titiler bodies carry URLs | **Log half resolved via SEC-4; client half accepted (L10)** | `error_message` sinks scrub at `services/imagery.py:275, 290`; the `titiler_body` log lines pass through the same processor. Upstream *host* disclosure to clients is the L10 accept, unchanged. |
 | SEC-8 Geocoder endpoints as free proxies | **Deferred** | Needs a global Photon/Census budget — a second global counter with its own degrade-to-cache behaviour. Not a one-constant fix, and it interacts with the N4 empty-dropdown shape; next batch. |
 | SEC-9 Floating actions | **Resolved (`52b0223`)** | All four actions pinned to commit SHAs with the version in a trailing comment (`deploy.yml:25, 29, 60, 76, 92, 106`; flyctl `master` was `ed8efb3` = tag 1.6 on 2026-08-22). `test_every_action_is_pinned_to_a_commit_sha` fails on any unpinned `uses:`. Token scoping (`fly tokens create deploy`) and branch protection remain Ryan's (FINDINGS §7, §9). |
-| SEC-10 Dependency advisories | **Resolved for the reachable three (`6c34335`)** | pillow 12.2.0 → 12.3.0, starlette 1.0.1 → 1.6.0, react-router 7.14.0 → 7.18.2. pip-audit over the exported lock 26 → 1 (pydantic-settings 2.14.1, GHSA-4xgf-cpjx-pc3j, left alone); npm audit 11 → 9, all remaining build-time or unreachable transitive (listed in the commit). 465 backend tests, mypy, ruff, tsc, eslint and the Vite build all clean; no behaviour change observed. |
+| SEC-10 Dependency advisories | **Resolved for the reachable three (`6c34335`)** | pillow 12.2.0 → 12.3.0, starlette 1.0.1 → 1.6.0, react-router 7.14.0 → 7.18.2. pip-audit over the exported lock 26 → 1 (pydantic-settings 2.14.1, GHSA-4xgf-cpjx-pc3j, left alone *(2026-12-11: fixed in `c013408`, 2.14.2)*); npm audit 11 → 9, all remaining build-time or unreachable transitive (listed in the commit). 465 backend tests, mypy, ruff, tsc, eslint and the Vite build all clean; no behaviour change observed. |
 | SEC-11 Security headers, public `/docs` | **Open, deferred** | Not in batch 1 by design (FINDINGS §6 item 10). |
 | SEC-12 Neon owner role; root + gcc | **Open, deferred** | Neon least privilege is awkward while Alembic runs at boot (M10); Dockerfile.fly (L12) unchanged. Named out of scope in the batch brief. |
 | SEC-13 Residential addresses in `docs/audits/` | **Open — Ryan's decision** | Not a code change. |
@@ -851,7 +851,7 @@ set, per Ryan; see the P1 note under the fix batch below.)*
 | SEC-17 residuals: Titiler 2.4.0 stock image, old GDAL / Python / certifi, pip-audit advisories | MEDIUM | **Open, fix soon** (moved out of SEC-17 on its close, 2026-11-02). GDAL 3.12.4 (< 3.13.1; netCDF driver unregistered), Python 3.14.7 (< 3.14.10), certifi 2026.7.22 still GDAL's CA bundle and still trusts emSign G3 (same CA as SEC-20, Titiler's copy), pip-audit 22 advisories in 7 packages (aiohttp, certifi, multidict, oauthlib, opentelemetry-api, pyasn1, urllib3). No stock Titiler release newer than 2.4.0 exists. Needs a newer upstream image or a custom one (Ryan's decision, shared with SEC-18's VRT half). | `../2026-11-security/FIX-SEC-17-19.md` §Versions |
 | SEC-18 GDAL selects drivers by content; `.tif` VRT steps past the P5 allowlist; `GDAL_SKIP` unset | MEDIUM | **Partially fixed, deployed 2026-11-02** (`36531b1`, Titiler v10; deployed `[env]` equals `fly.titiler.toml`, per `VERIFY-SEC-17-19.md` 4b; the in-machine driver count is not observed in production, since that needs `fly ssh`). 142 of 147 drivers skipped; HDF5/netCDF fixtures refuse. **VRT half open:** VRT can't be skipped (rasterio warps through it), so `vrt_ssrf.tif` still opens and hits the canary. The fix needs a custom reader passing `driver=["GTiff"]`, which means a custom image: Ryan's decision. Until then the risk rests on the token, which is now confirmed set. | `../2026-11-security/FINDINGS.md` §SEC-18 |
 | SEC-19 Unpinned flyctl binary in deploy jobs with a multi-app token; no branch protection or `permissions:` | MEDIUM | **Closed 2026-12-11.** Every part of the fix sketch is in code and live; last piece verified in run `48842671371`. History: **binary half fixed, live in CI since 2026-11-02** (`aef5fe6`). First real run: `deploy-titiler`, run `41503221445`, `flyctl.tgz: OK`. The `deploy-api`/`deploy-worker` copies first ran in run `41506456853` (push of `8c8e297`, 2026-11-02): `flyctl.tgz: OK` in both. flyctl 0.4.123, `sha256sum -c` before extract in all three jobs. Branch protection: done (Ryan). **Token re-scope: per-app tokens created 2026-12-11** (`gha-api`, `gha-worker`, `gha-titiler`; Fly deploy tokens, one-year expiry, **renew by 2027-12-11**), stored as `FLY_TOKEN_API` / `FLY_TOKEN_WORKER` / `FLY_TOKEN_TITILER`. Each deploy job reads its own secret: `2ec7a34` + `7de07a7`, **pushed and deployed 2026-12-11**, run `48828378637`. All three deploy jobs passed on their own secret (API v89, worker v81, Titiler v12). **Token re-scope: closed 2026-12-11.** Ryan revoked the old org-scoped `Org deploy token` `JDBbB3Kp…` (Fly shows it revoked at 16:50:43Z) and deleted the `FLY_API_TOKEN` secret; `gh secret list` now holds only the three `FLY_TOKEN_*` secrets. See "Per-app deploy tokens" below. **Top-level `permissions: contents: read`: fixed and live 2026-12-11** in `31c7458`, run `48840951286` (the repo default was already `read`, which is read-all, so this narrows it rather than removing a write grant). **`Dockerfile.fly` base digests: fixed and live 2026-12-11** in `be2e297` (run `48842671371`, API v91, worker v83). Residual, tracked under the digests section: pins need a manual or Dependabot bump to get patch releases. | `../2026-11-security/FINDINGS.md` §SEC-19 |
-| SEC-20 API/worker image trusts the compromised emSign chain (Python 3.12.14, certifi 2026.05.20); not rebuilt since 2026-09-07 | LOW-MEDIUM | **Partly mitigated by a rebuild, 2026-11-02 — not a fix.** API v88 / worker v80 (`8c8e297`) were rebuilt on `python:3.12-slim@sha256:b18b261e…` and run Python 3.12.16 (CVE-2026-115557 fixed) and OpenSSL `3.5.7-1~deb13u3`. **Open:** certifi 2026.05.20 still trusts emSign ECC Root CA - G3 (it's locked in `uv.lock`); pillow, anyio and pydantic-settings are unchanged; the base is still tag-pinned *(2026-12-11: digest-pinned in `be2e297`, live 2026-12-11 (API v91 / worker v83), to the index `5b5fe805…` that runs Python 3.12.16; patch releases now arrive only by a manual bump)*, and a rollback to API ≤ v87 / worker ≤ v79 restores 3.12.14. `../2026-11-security/VERIFY-PUSH-8c8e297.md` step 3. | `../2026-11-security/FINDINGS.md` §SEC-20 |
+| SEC-20 API/worker image trusts the compromised emSign chain (Python 3.12.14, certifi 2026.05.20); not rebuilt since 2026-09-07 | LOW-MEDIUM | **Partly mitigated by a rebuild, 2026-11-02 — not a fix.** API v88 / worker v80 (`8c8e297`) were rebuilt on `python:3.12-slim@sha256:b18b261e…` and run Python 3.12.16 (CVE-2026-115557 fixed) and OpenSSL `3.5.7-1~deb13u3`. **Open:** certifi 2026.05.20 still trusts emSign ECC Root CA - G3 (it's locked in `uv.lock`) *(2026-12-11: certifi 2026.10.18 in `c013408`, committed, **not pushed**; its bundle has 0 emSign lines, down from 12)*; pillow, anyio and pydantic-settings are unchanged *(2026-12-11: anyio 4.14.2 and pydantic-settings 2.14.2 in `c013408`, not pushed; **pillow still 12.3.0**, Dependabot #11 → 13.0.0 open, 43 alerts, reachable)*; the base is still tag-pinned *(2026-12-11: digest-pinned in `be2e297`, live 2026-12-11 (API v91 / worker v83), to the index `5b5fe805…` that runs Python 3.12.16; patch releases now arrive only by a manual bump or, since `bc5e315`, a Dependabot digest PR)*, and a rollback to API ≤ v87 / worker ≤ v79 restores 3.12.14. `../2026-11-security/VERIFY-PUSH-8c8e297.md` step 3. | `../2026-11-security/FINDINGS.md` §SEC-20 |
 | SEC-21 Basemap attribution HTML to `innerHTML`, no CSP | LOW-MEDIUM | **Open** | `../2026-11-security/FINDINGS.md` §SEC-21 |
 | SEC-22 Dev stack listens on all interfaces with default credentials | LOW | **Open** | `../2026-11-security/FINDINGS.md` §SEC-22 |
 | SEC-23 No install-script or release-age controls | LOW | **Open** | `../2026-11-security/FINDINGS.md` §SEC-23 |
@@ -1234,6 +1234,39 @@ or the old `COPY --from=<image>` form).
   A one-time, read-only Claude cloud task (`trig_017hh6zrm2dzS9VHyxaLhUnR`)
   runs the check at 2027-01-08 16:00Z and reports a verdict. It doesn't
   write here: whoever reads its result records it next to the prediction.
+
+### Dependabot backend security PRs (2026-12-11)
+
+Report: `../2026-12-dependabot-backend/REPORT.md`. `c013408` takes #17
+(certifi), #25 (anyio), #26 (mako), #27 (cryptography, dev-only and not
+in the production export) and #28 (pydantic-settings) as **one lockfile
+commit**. Package entries are identical to the PRs'; uv 0.11.33 keeps the
+lock at `revision = 3`. Tests 762 passed with Postgres; ruff and mypy are
+clean. Async HTTPS through the new anyio and certifi gets a 200 from the
+production API, Planetary Computer and the Census geocoder. **Committed,
+not pushed.**
+
+- **Discovered: CI never tests a Dependabot PR.** `deploy.yml` triggers
+  only on push to `main` and on dispatch, so a PR's checks are CodeQL and
+  Cloudflare Pages. A backend PR merged in the GitHub UI deploys
+  API/worker with tests running only *after* the merge, on `main`: the
+  `test` job gates the deploy jobs, so untested code doesn't reach Fly,
+  but it does reach `main`. Open: a `pull_request` trigger for `test` is
+  Ryan's call.
+- **Discovered: lockfile revision churn.** Dependabot's uv 0.13.7 writes
+  `revision = 5`; uv 0.11.33 accepts it with `--locked`/`--frozen`
+  (checked) but writes 3. The header changes back and forth; harmless.
+- **Open: Pillow 12.3.0 → 13.0.0 (#11).** 43 alerts (5 critical), reachable
+  through `preview_renderer.py:130` `Image.open` on fetched tiles. Major
+  version, so it gets its own pass.
+- **PREDICTION (push of `c013408`):** `test`, `deploy-api`, `deploy-worker`
+  run and pass; Titiler and `test-frontend` skip. The new image's
+  `uv export` carries anyio 4.14.2, certifi 2026.10.18, mako 1.4.2,
+  pydantic-settings 2.14.2, and no cryptography. Within a day, Dependabot
+  closes #17, #25, #26, #27, #28 as up to date, and the backend alerts for
+  anyio (#4, #5), certifi (#50), cryptography (#1, #3, #6, #7), mako (#8)
+  and pydantic-settings (#2) move to fixed. #11 and the Pillow alerts stay
+  open.
 
 ## Accepted, with reasons
 
