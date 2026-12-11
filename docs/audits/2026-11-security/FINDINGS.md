@@ -315,6 +315,10 @@ job-level overrides. The repo default, UNVERIFIED above, reads `read`
 from read-all to contents-read; it does not take away a write grant.
 Base-image digests are still open.
 
+**Later (2026-12-11): `permissions:` live in CI.** Run `48840951286` (push
+of `738ec5d`): every job's token is `Contents: read` plus GitHub's
+mandatory `Metadata: read`, and all jobs that ran passed.
+
 ---
 
 ## SEC-20 · LOW-MEDIUM · The API/worker image trusts the compromised emSign chain and has not been rebuilt since 2026-09-07
