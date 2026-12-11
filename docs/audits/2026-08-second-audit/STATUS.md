@@ -852,7 +852,7 @@ set, per Ryan; see the P1 note under the fix batch below.)*
 | SEC-18 GDAL selects drivers by content; `.tif` VRT steps past the P5 allowlist; `GDAL_SKIP` unset | MEDIUM | **Partially fixed, deployed 2026-11-02** (`36531b1`, Titiler v10; deployed `[env]` equals `fly.titiler.toml`, per `VERIFY-SEC-17-19.md` 4b; the in-machine driver count is not observed in production, since that needs `fly ssh`). 142 of 147 drivers skipped; HDF5/netCDF fixtures refuse. **VRT half open:** VRT can't be skipped (rasterio warps through it), so `vrt_ssrf.tif` still opens and hits the canary. The fix needs a custom reader passing `driver=["GTiff"]`, which means a custom image: Ryan's decision. Until then the risk rests on the token, which is now confirmed set. | `../2026-11-security/FINDINGS.md` §SEC-18 |
 | SEC-19 Unpinned flyctl binary in deploy jobs with a multi-app token; no branch protection or `permissions:` | MEDIUM | **Closed 2026-12-11.** Every part of the fix sketch is in code and live; last piece verified in run `48842671371`. History: **binary half fixed, live in CI since 2026-11-02** (`aef5fe6`). First real run: `deploy-titiler`, run `41503221445`, `flyctl.tgz: OK`. The `deploy-api`/`deploy-worker` copies first ran in run `41506456853` (push of `8c8e297`, 2026-11-02): `flyctl.tgz: OK` in both. flyctl 0.4.123, `sha256sum -c` before extract in all three jobs. Branch protection: done (Ryan). **Token re-scope: per-app tokens created 2026-12-11** (`gha-api`, `gha-worker`, `gha-titiler`; Fly deploy tokens, one-year expiry, **renew by 2027-12-11**), stored as `FLY_TOKEN_API` / `FLY_TOKEN_WORKER` / `FLY_TOKEN_TITILER`. Each deploy job reads its own secret: `2ec7a34` + `7de07a7`, **pushed and deployed 2026-12-11**, run `48828378637`. All three deploy jobs passed on their own secret (API v89, worker v81, Titiler v12). **Token re-scope: closed 2026-12-11.** Ryan revoked the old org-scoped `Org deploy token` `JDBbB3Kp…` (Fly shows it revoked at 16:50:43Z) and deleted the `FLY_API_TOKEN` secret; `gh secret list` now holds only the three `FLY_TOKEN_*` secrets. See "Per-app deploy tokens" below. **Top-level `permissions: contents: read`: fixed and live 2026-12-11** in `31c7458`, run `48840951286` (the repo default was already `read`, which is read-all, so this narrows it rather than removing a write grant). **`Dockerfile.fly` base digests: fixed and live 2026-12-11** in `be2e297` (run `48842671371`, API v91, worker v83). Residual, tracked under the digests section: pins need a manual or Dependabot bump to get patch releases. | `../2026-11-security/FINDINGS.md` §SEC-19 |
 | SEC-20 API/worker image trusts the compromised emSign chain (Python 3.12.14, certifi 2026.05.20); not rebuilt since 2026-09-07 | LOW-MEDIUM | **Partly mitigated by a rebuild, 2026-11-02 — not a fix.** API v88 / worker v80 (`8c8e297`) were rebuilt on `python:3.12-slim@sha256:b18b261e…` and run Python 3.12.16 (CVE-2026-115557 fixed) and OpenSSL `3.5.7-1~deb13u3`. **Open:** certifi 2026.05.20 still trusts emSign ECC Root CA - G3 (it's locked in `uv.lock`) *(2026-12-11: certifi 2026.10.18 in `c013408`, **live** in API v93 / worker v85; its bundle has 0 emSign lines, down from 12)*; pillow, anyio and pydantic-settings are unchanged *(2026-12-11: anyio 4.14.2 and pydantic-settings 2.14.2 in `c013408`, live in API v93 / worker v85; pillow 13.0.0 in `5ac31a0`, **live** in API v94 / worker v86: 43 alerts fixed, 0 open backend alerts)*; the base is still tag-pinned *(2026-12-11: digest-pinned in `be2e297`, live 2026-12-11 (API v91 / worker v83), to the index `5b5fe805…` that runs Python 3.12.16; patch releases now arrive only by a manual bump or, since `bc5e315`, a Dependabot digest PR)*, and a rollback to API ≤ v87 / worker ≤ v79 restores 3.12.14. `../2026-11-security/VERIFY-PUSH-8c8e297.md` step 3. | `../2026-11-security/FINDINGS.md` §SEC-20 |
-| SEC-21 Basemap attribution HTML to `innerHTML`, no CSP | LOW-MEDIUM | **Open** | `../2026-11-security/FINDINGS.md` §SEC-21 |
+| SEC-21 Basemap attribution HTML to `innerHTML`, no CSP | LOW-MEDIUM | **Open** *(2026-12-11: maplibre-gl 5.24.1 in `fb9430a`, committed, not pushed, fixes GHSA-jrc7-96c5-q579, a bypass of the `DOM.sanitize()` that attribution HTML passes through. That removes a known way past the sanitizer; the no-CSP half is unchanged.)* | `../2026-11-security/FINDINGS.md` §SEC-21 |
 | SEC-22 Dev stack listens on all interfaces with default credentials | LOW | **Open** | `../2026-11-security/FINDINGS.md` §SEC-22 |
 | SEC-23 No install-script or release-age controls | LOW | **Open** | `../2026-11-security/FINDINGS.md` §SEC-23 |
 
@@ -1310,6 +1310,55 @@ production API, Planetary Computer and the Census geocoder. **Deployed
   no Dependabot run has started since the push. Within the one-day
   window. Check by 2026-12-12 18:30Z; if they're still open then, the
   prediction is falsified and closing them is Ryan's.
+
+### Frontend dependency advisories + renderer test (2026-12-11)
+
+Report: `../2026-12-frontend-deps/REPORT.md`. **Committed, not pushed:**
+`48955a6` (in-range: react-router, lodash, protocol-buffers-schema and five
+dev tools), `fb9430a` (maplibre-gl 5.24.1), `40652a2` (vite 6.4.6, vitest
+4.1.12), `e7fe5b6` (eslint 9, typescript-eslint 8, flat config), `b103f0b`
+(ws), `41811e3` (renderer test). Clears all 38 open npm alerts in 16
+packages; `npm audit` reports 0, prod and dev. Each fix takes the smallest
+fixed major, not Dependabot's latest: vite 6 not 8, vitest 4 not 5,
+eslint 9 not 10. The browser-facing steps were smoked in headless
+Chromium against the local stack, with the bundle under test verified by
+its `index.html`. There were 0 page or console errors across initial load,
+a Landsat timeline switch and Compare, with results matching between
+maplibre 4/5 and vite 5/6.
+
+- **Discovered: Vitest 3+ `restoreMocks` no longer resets `vi.fn()`.**
+  Call history leaked between tests, and 2 tests failed under vitest 4.
+  `mockReset: true` in `vitest.config.ts` restores the Vitest 2
+  isolation; a comment at the site says why.
+- **Discovered: renderer overlap order contradicted its comment.**
+  `alpha_composite` lets a later mosaic component overwrite the primary
+  tile wherever both are opaque. The old comment claimed components only
+  fill gaps. The behaviour is kept and pinned
+  (`test_later_tile_wins_where_both_are_opaque`); the comment is
+  corrected. **Open, Ryan's call:** should the primary win? Changing it
+  would re-order the composite and re-render existing previews.
+- **Closed: renderer test gap** (from the Pillow pass). `decode_tile` and
+  `composite_tiles` have 6 tests; 5 mutations are caught; real renders
+  keep the same hashes after the extraction.
+- **Process error, recorded:** the first step-1 browser smoke tested the
+  wrong bundle (a stale `vite preview` held the port). Caught from the
+  log, harness fixed, step 1 rerun; details in the report.
+- **Pre-existing, unchanged:** `prettier --check` fails on
+  `src/api/client.ts` and `src/components/SearchBar.tsx` on `main`.
+- **PREDICTION (push of this batch):**
+  - CI: `changes` marks backend and frontend. `test` (768 passed),
+    `test-frontend` (19 passed + 1 expected fail), `deploy-api` and
+    `deploy-worker` pass; `deploy-titiler` skips.
+  - Cloudflare Pages builds `main` and its check on the head commit
+    succeeds. The risk is its build image's Node version: vite 6 needs
+    Node 18+, and the Pages Node version has not been checked. A failed
+    Pages build leaves the previous deploy serving, and it would show as
+    a failed check.
+  - All 38 npm alerts move to `fixed` within minutes. Dependabot closes
+    the npm PRs (#12–#16, #18–#21, #23, #24) within a day.
+  - A headless smoke of `plotline.land/explore/<hudson-yards>`, with
+    every non-GET request aborted, shows 0 page errors and tiles
+    returning 200.
 
 ## Accepted, with reasons
 
