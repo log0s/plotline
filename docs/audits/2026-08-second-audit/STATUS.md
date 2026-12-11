@@ -1067,6 +1067,23 @@ checked: reverting only `deploy-api` turns it red).
   `FLY_API_TOKEN` is gone from `gh secret list`. The token half of SEC-19 is
   closed. **The row as a whole stays open:** top-level `permissions:` and the
   `Dockerfile.fly` base digests are untouched.
+- **`flyctl deploy token` on log0s-plotline-api, investigated 2026-12-11.**
+  Its expiry, 2140-05-13 08:07:19Z, is exactly 1,000,000 h after
+  2026-04-14 16:07:19Z. That puts its creation 79 min before the org token
+  (17:26:29Z) and 80 min before the `FLY_API_TOKEN` secret was set
+  (17:27:15Z), one day after the Fly setup commit `372aa25`. Likely story
+  (inference): a first attempt at an API-only CI token, replaced within the
+  hour by an org token because one workflow deploys three apps, then left
+  live. No user found: nothing in the repo names it; the repo has no
+  Dependabot secrets and no environments; the only remaining Actions
+  secrets are the three `FLY_TOKEN_*`. Not checked: Fly app secrets
+  (`fly secrets` is outside this session's permissions) and Ryan's other
+  repos or machines. Recommendation: revoke (Ryan).
+  - **PREDICTION (revoke):** nothing breaks. CI's `deploy-api` uses
+    `gha-api`. The next push touching `backend/**` passes `deploy-api`
+    exactly as run `48828378637` did, and the API keeps serving. A
+    deviation would mean something outside the repo held this token, and
+    that something would start failing with Fly auth errors.
 
 ## Accepted, with reasons
 
