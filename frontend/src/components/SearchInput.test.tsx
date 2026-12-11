@@ -12,7 +12,7 @@ import { eventsAdamsZero } from "../test/fixtures/events-adams-zero";
 import { geocodeAddress, fetchAutocompleteSuggestions } from "../api/geocode";
 import { getDemographics } from "../api/demographics";
 import { getPropertyEvents } from "../api/events";
-import type { GeocodeResponse, TimelineRequest } from "../types";
+import type { GeocodeResponse } from "../types";
 
 // Mocked at the module boundary, not inside the hooks: useGeocodeMutation
 // (queries.ts) and useAddressAutocomplete both import from ../api/geocode, so
@@ -86,9 +86,9 @@ async function renderPanel() {
   const view = renderWithProviders(
     <>
       <ParcelInfo
-        parcel={geocodeStapleton as unknown as GeocodeResponse}
+        parcel={geocodeStapleton}
         timelineRequestId={null}
-        timelineStatus={null as unknown as TimelineRequest}
+        timelineStatus={null}
         snapshots={[]}
         imageryLoading={false}
       />
@@ -139,7 +139,7 @@ describe("SearchInput geocode race (L8)", () => {
     expect(input.value).toBe(ADDRESS);
 
     await actAsync(() => {
-      pending.resolve(geocodeStapleton as unknown as GeocodeResponse);
+      pending.resolve(geocodeStapleton);
     });
   });
 
@@ -216,7 +216,7 @@ describe("SearchInput geocode race (L8)", () => {
     });
 
     await actAsync(() => {
-      pending.resolve(geocodeStapleton as unknown as GeocodeResponse);
+      pending.resolve(geocodeStapleton);
     });
 
     await waitFor(() =>
@@ -252,7 +252,7 @@ describe("SearchInput geocode race (L8)", () => {
     expect(fetchAutocompleteSuggestions).not.toHaveBeenCalledWith("");
 
     await actAsync(() => {
-      pending.resolve(geocodeStapleton as unknown as GeocodeResponse);
+      pending.resolve(geocodeStapleton);
     });
   });
 });

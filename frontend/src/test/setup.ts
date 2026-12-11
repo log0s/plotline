@@ -22,7 +22,7 @@ globalThis.ResizeObserver ??= ResizeObserverStub as never;
 // useMediaQuery calls matchMedia during the initial render. jsdom has no
 // implementation; default to desktop so ParcelInfo takes its non-mobile path.
 if (!window.matchMedia) {
-  window.matchMedia = ((query: string) => ({
+  window.matchMedia = (query: string) => ({
     matches: query.includes("min-width: 768px"),
     media: query,
     onchange: null,
@@ -31,7 +31,7 @@ if (!window.matchMedia) {
     addListener: () => {},
     removeListener: () => {},
     dispatchEvent: () => false,
-  })) as unknown as typeof window.matchMedia;
+  });
 }
 
 // framer-motion's whileInView (HowItWorks, FeaturedCards) mounts an
