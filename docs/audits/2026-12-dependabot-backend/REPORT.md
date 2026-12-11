@@ -61,3 +61,14 @@ Every package entry is identical to its PR's. Not pushed.
 4. **Correction:** in conversation I first said Dependabot had opened no
    certifi or Pillow PR. That came from a 5-item `gh pr list`; #17 and #11
    exist. It was never written to STATUS.md.
+
+**Later (2026-12-11): Pillow 13.0.0 taken in `5ac31a0`**, committed, not
+pushed. The entry is identical to #11's. Breaking changes in 13.0 (Python
+3.10, saving `I`-mode PNGs, `fromarray(mode=)`, `get_child_images`,
+`_show`, ImageCms product fields, `ExifTags.IFD.Makernote`) don't touch
+our use. Smoke: the real `render_preview` ran on `hudson-yards` (a 3-tile
+mosaic), `stapleton-central-park` and `rodanthe-outer-banks` against the
+local stack. It recorded hashes of each fetched tile, of the RGB composite
+before save, and of the JPEG. A repeat 12.3.0 run was identical, so the
+harness is deterministic, and 13.0.0 matched 12.3.0 on every hash for all
+three. 762 tests pass with Postgres; ruff and mypy are clean.
