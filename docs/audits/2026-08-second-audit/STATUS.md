@@ -1231,6 +1231,9 @@ or the old `COPY --from=<image>` form).
 - **Digest-refresh prediction: still open**, check due 2027-01-08 (see
   above). The run shows the ignore keeps `3.12-slim` as the target tag. It
   does not yet show a digest-only PR, because the digest is current.
+  A one-time, read-only Claude cloud task (`trig_017hh6zrm2dzS9VHyxaLhUnR`)
+  runs the check at 2027-01-08 16:00Z and reports a verdict. It doesn't
+  write here: whoever reads its result records it next to the prediction.
 
 ## Accepted, with reasons
 
