@@ -1178,6 +1178,38 @@ is unconfirmed**: the code suggests it doesn't, and the docs are silent.
 Anonymous access to public ghcr.io: likely, not confirmed. Proposal awaiting
 Ryan: a `docker` Dependabot config plus the uv `FROM … AS uv` restructure.
 
+**Dependabot digest refresh (2026-12-11, `bc5e315`, committed, not pushed).**
+On Ryan's go-ahead: `.github/dependabot.yml` adds one `docker` entry for `/`,
+weekly, with `ignore: dependency-name "*"` on semver-major and -minor. uv
+moves to `FROM ghcr.io/astral-sh/uv:0.11@sha256:77280f2f… AS uv` plus
+`COPY --from=uv`. The copied `/usr/local/bin/uv` is byte-identical to the
+pinned image's `/uv` (sha256 `f51d8564…`), and a local build still runs
+Python 3.12.16 / uv 0.11.33. The pin test now also requires every
+`COPY --from` to name a stage; three mutations checked (either pin removed,
+or the old `COPY --from=<image>` form).
+
+- **PREDICTION (push of `bc5e315`'s batch):** CI: `test`, `deploy-api`,
+  `deploy-worker` pass; Titiler and `test-frontend` skip. The build logs name
+  the same two digests. The API/worker image layers above the uv copy are
+  unchanged in content.
+- **PREDICTION (Dependabot's first `docker` run, shortly after the push):**
+  it finds `Dockerfile.fly` and exactly two dependencies, `python` `3.12-slim`
+  and `astral-sh/uv` `0.11`, and opens **no** PR: both digests are current,
+  and the tag moves are ignored. Observable as no `docker` PR in `gh pr list
+  --author app/dependabot` (baseline: highest PR #28, at 2026-12-11 17:53Z,
+  none for docker) and in the run log under Insights → Dependency graph →
+  Dependabot (Ryan's view). A PR proposing `3.13-slim`/`3.14-slim` or uv
+  `0.12` **falsifies** the ignore rule.
+- **PREDICTION (the unconfirmed point):** the minor/major ignore does **not**
+  block digest-only refreshes. The next time Docker Hub re-pushes
+  `python:3.12-slim`, a PR moving only the `5b5fe805…` digest appears after
+  the 3-day cooldown. Official images are rebuilt often, so expect one
+  within about 3 weeks. **No such PR by 2027-01-08 while `imagetools
+  inspect python:3.12-slim` shows a different digest falsifies this**, and
+  the fallback is the manual bump in `Dockerfile.fly`'s header.
+- Existing pip/npm Dependabot security PRs are unaffected: the new file has
+  no entry for those ecosystems.
+
 ## Accepted, with reasons
 
 - **The SAS wait budgets now bound elapsed time, not sleep time.**
