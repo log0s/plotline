@@ -323,6 +323,10 @@ mandatory `Metadata: read`, and all jobs that ran passed.
 committed, **not pushed**. `Dockerfile.fly` pins `python:3.12-slim` and
 `uv:0.11` by index digest. Every part of the fix sketch is now in code.
 
+**Later (2026-12-11): closed.** Digest pins live in run `48842671371` (API
+v91, worker v83, both builds on `5b5fe805…`/`77280f2f…`). Every item in
+the fix sketch is deployed.
+
 ---
 
 ## SEC-20 · LOW-MEDIUM · The API/worker image trusts the compromised emSign chain and has not been rebuilt since 2026-09-07
