@@ -36,14 +36,14 @@ def decode_tile(content: bytes) -> Image.Image:
 
 
 def composite_tiles(tiles: list[Image.Image], width: int, height: int) -> Image.Image:
-    """Flatten ``tiles`` in order onto a black canvas and return it as RGB.
+    """Flatten ``tiles`` onto a black canvas, earliest on top, as RGB.
 
-    Each tile is painted *over* the canvas, so a transparent pixel shows
-    whatever lies beneath and, where two tiles are both opaque, the later
-    tile wins. Flattened to RGB because JPEG has no alpha channel.
+    ``tiles[0]`` (the primary scene) wins wherever it is opaque; each later
+    tile shows only through the transparent pixels of every tile before it.
+    Flattened to RGB because JPEG has no alpha channel.
     """
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 255))
-    for tile in tiles:
+    for tile in reversed(tiles):
         canvas = Image.alpha_composite(canvas, tile)
     return canvas.convert("RGB")
 
@@ -155,9 +155,8 @@ async def render_preview(
         logger.error("All Titiler renders failed for %s", loc.slug)
         return None
 
-    # Primary first, mosaic components after: components fill the primary's
-    # transparent (out-of-footprint) pixels, and also overwrite it where both
-    # are opaque (see composite_tiles and STATUS.md).
+    # Primary first, mosaic components after: components fill only the
+    # primary's transparent (out-of-footprint) pixels.
     rgb = composite_tiles(valid_tiles, width, height)
 
     out_dir = os.path.join(settings.static_dir, "featured")

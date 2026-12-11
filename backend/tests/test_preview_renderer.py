@@ -68,16 +68,23 @@ def test_pixels_no_tile_covers_stay_black() -> None:
     assert out.getpixel((3, 1)) == (0, 0, 0)
 
 
-def test_later_tile_wins_where_both_are_opaque() -> None:
-    # Pins current behaviour, which the old inline comment described
-    # differently ("fills transparent pixels"); see STATUS.md.
+def test_primary_tile_wins_where_both_are_opaque() -> None:
     primary = decode_tile(_png([RED] * (W * H)))
     component = decode_tile(_png(_left_half(BLUE)))
 
     out = composite_tiles([primary, component], W, H)
 
-    assert out.getpixel((0, 0)) == BLUE[:3]
-    assert out.getpixel((3, 0)) == RED[:3]
+    assert [out.getpixel((x, 0)) for x in range(W)] == [RED[:3]] * W
+
+
+def test_earlier_component_wins_over_later_component() -> None:
+    primary = decode_tile(_png(_left_half(RED)))
+    first = decode_tile(_png([BLUE] * (W * H)))
+    second = decode_tile(_png([(10, 200, 10, 255)] * (W * H)))
+
+    out = composite_tiles([primary, first, second], W, H)
+
+    assert [out.getpixel((x, 0)) for x in range(W)] == [RED[:3]] * 2 + [BLUE[:3]] * 2
 
 
 def test_flattened_preview_saves_as_jpeg() -> None:
