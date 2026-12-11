@@ -850,7 +850,7 @@ set, per Ryan; see the P1 note under the fix batch below.)*
 | SEC-17 Titiler image: GDAL 3.12.1, starlette 0.52.1 (KEV BadHost), rio-tiler 8.0.5 unguarded expressions, tag-pinned | MEDIUM (P1 = 401, per Ryan 2026-11-02; observed 401 on 2.4.0 post-deploy) | **Closed 2026-11-02.** Fixed and deployed 2026-11-02 (`36531b1`, Titiler release v10 via the `aef5fe6` push; verified in `../2026-11-security/VERIFY-SEC-17-19.md`; tests `1c3fe32` pushed with `8c8e297`, green in run `41506456853`). 2.4.0 by digest: starlette 1.6.0, rio-tiler 9.4.4 with guard, uid 65532. **P3 observed in prod 2026-11-02: Host not reflected; links fall back to the machine's internal address.** Run by Ryan with the real token (command from `../2026-11-security/VERIFY-PUSH-8c8e297.md`): `200`, the malformed Host in neither headers nor body, every `href` `http://172.19.23.170:8000/…` (starlette 1.6.0 discarded the Host and used `scope["server"]`). Not reflected: confirmed. Link host: deviation from the lab's expected `http://plotline-titiler.fly.dev/…`; see the L10 hygiene line under "Accepted". The image residuals moved to the SEC-17 residuals row below, so closing this row hides none of them. | `../2026-11-security/FINDINGS.md` §SEC-17 |
 | SEC-17 residuals: Titiler 2.4.0 stock image, old GDAL / Python / certifi, pip-audit advisories | MEDIUM | **Open, fix soon** (moved out of SEC-17 on its close, 2026-11-02). GDAL 3.12.4 (< 3.13.1; netCDF driver unregistered), Python 3.14.7 (< 3.14.10), certifi 2026.7.22 still GDAL's CA bundle and still trusts emSign G3 (same CA as SEC-20, Titiler's copy), pip-audit 22 advisories in 7 packages (aiohttp, certifi, multidict, oauthlib, opentelemetry-api, pyasn1, urllib3). No stock Titiler release newer than 2.4.0 exists. Needs a newer upstream image or a custom one (Ryan's decision, shared with SEC-18's VRT half). | `../2026-11-security/FIX-SEC-17-19.md` §Versions |
 | SEC-18 GDAL selects drivers by content; `.tif` VRT steps past the P5 allowlist; `GDAL_SKIP` unset | MEDIUM | **Partially fixed, deployed 2026-11-02** (`36531b1`, Titiler v10; deployed `[env]` equals `fly.titiler.toml`, per `VERIFY-SEC-17-19.md` 4b; the in-machine driver count is not observed in production, since that needs `fly ssh`). 142 of 147 drivers skipped; HDF5/netCDF fixtures refuse. **VRT half open:** VRT can't be skipped (rasterio warps through it), so `vrt_ssrf.tif` still opens and hits the canary. The fix needs a custom reader passing `driver=["GTiff"]`, which means a custom image: Ryan's decision. Until then the risk rests on the token, which is now confirmed set. | `../2026-11-security/FINDINGS.md` §SEC-18 |
-| SEC-19 Unpinned flyctl binary in deploy jobs with a multi-app token; no branch protection or `permissions:` | MEDIUM | **Binary half fixed, live in CI since 2026-11-02** (`aef5fe6`). First real run: `deploy-titiler`, run `41503221445`, `flyctl.tgz: OK`. The `deploy-api`/`deploy-worker` copies first ran in run `41506456853` (push of `8c8e297`, 2026-11-02): `flyctl.tgz: OK` in both. flyctl 0.4.123, `sha256sum -c` before extract in all three jobs. Branch protection: done (Ryan). Token re-scope: Ryan's, open. Top-level `permissions:` and `Dockerfile.fly` base digests: still open, out of scope for this batch. | `../2026-11-security/FINDINGS.md` §SEC-19 |
+| SEC-19 Unpinned flyctl binary in deploy jobs with a multi-app token; no branch protection or `permissions:` | MEDIUM | **Binary half fixed, live in CI since 2026-11-02** (`aef5fe6`). First real run: `deploy-titiler`, run `41503221445`, `flyctl.tgz: OK`. The `deploy-api`/`deploy-worker` copies first ran in run `41506456853` (push of `8c8e297`, 2026-11-02): `flyctl.tgz: OK` in both. flyctl 0.4.123, `sha256sum -c` before extract in all three jobs. Branch protection: done (Ryan). **Token re-scope: per-app tokens created 2026-12-11** (`gha-api`, `gha-worker`, `gha-titiler`; Fly deploy tokens, one-year expiry, **renew by 2027-12-11**), stored as `FLY_TOKEN_API` / `FLY_TOKEN_WORKER` / `FLY_TOKEN_TITILER`. Each deploy job reads its own secret; the workflow change is committed 2026-12-11 but **not pushed**, so CI still deploys with the shared `FLY_API_TOKEN`. **Old token revocation pending** (Ryan), along with deleting the `FLY_API_TOKEN` secret. See "Per-app deploy tokens" below. Top-level `permissions:` and `Dockerfile.fly` base digests: still open, out of scope for this batch. | `../2026-11-security/FINDINGS.md` §SEC-19 |
 | SEC-20 API/worker image trusts the compromised emSign chain (Python 3.12.14, certifi 2026.05.20); not rebuilt since 2026-09-07 | LOW-MEDIUM | **Partly mitigated by a rebuild, 2026-11-02 — not a fix.** API v88 / worker v80 (`8c8e297`) were rebuilt on `python:3.12-slim@sha256:b18b261e…` and run Python 3.12.16 (CVE-2026-115557 fixed) and OpenSSL `3.5.7-1~deb13u3`. **Open:** certifi 2026.05.20 still trusts emSign ECC Root CA - G3 (it's locked in `uv.lock`); pillow, anyio and pydantic-settings are unchanged; the base is still tag-pinned, and a rollback to API ≤ v87 / worker ≤ v79 restores 3.12.14. `../2026-11-security/VERIFY-PUSH-8c8e297.md` step 3. | `../2026-11-security/FINDINGS.md` §SEC-20 |
 | SEC-21 Basemap attribution HTML to `innerHTML`, no CSP | LOW-MEDIUM | **Open** | `../2026-11-security/FINDINGS.md` §SEC-21 |
 | SEC-22 Dev stack listens on all interfaces with default credentials | LOW | **Open** | `../2026-11-security/FINDINGS.md` §SEC-22 |
@@ -1000,6 +1000,42 @@ Report: `../2026-11-security/VERIFY-PUSH-8c8e297.md`, evidence in
   Titiler (`fly status` `CHECKS` empty), so a deploy's "good state" is
   machine state only. Not a defect in itself; recorded so nobody reads
   "good state" as "HTTP healthy".
+
+### SEC-19 leftover — per-app deploy tokens (2026-12-11)
+
+`FLY_API_TOKEN` covered every app. It is replaced by three Fly deploy
+tokens, each scoped to one app, piped straight from `fly tokens create
+deploy … -x 8760h` into `gh secret set` (no value captured anywhere).
+`deploy.yml` keeps the env var name `FLY_API_TOKEN`; only the `secrets.*`
+reference changed. `test_each_deploy_job_uses_its_own_app_scoped_token`
+fails if any deploy job reads the shared secret again (delete-the-fix
+checked: reverting only `deploy-api` turns it red).
+
+| Job | App | Secret | Fly token |
+|---|---|---|---|
+| `deploy-api` | log0s-plotline-api | `FLY_TOKEN_API` | `gha-api`, expires 2027-12-11 |
+| `deploy-worker` | plotline-worker | `FLY_TOKEN_WORKER` | `gha-worker`, expires 2027-12-11 |
+| `deploy-titiler` | plotline-titiler | `FLY_TOKEN_TITILER` | `gha-titiler`, expires 2027-12-11 |
+
+- **PREDICTION (push of this commit):** prod runs `8c8e297`, so the
+  `changes` diff base is `8c8e297`. The diff touches `backend/**` (the new
+  test), so `test`, `deploy-api` and `deploy-worker` run and pass, each
+  authenticating with its own secret. `deploy-titiler` is **skipped**:
+  `fly.titiler.toml` is unchanged. A `workflow_dispatch` run can't cover
+  it either, because its `if:` has no dispatch clause. So `FLY_TOKEN_TITILER`
+  stays unexercised until a push touches `fly.titiler.toml`.
+- **Discovered: `fly tokens create … | gh secret set X` writes an empty
+  secret when flyctl fails.** On the first attempt flyctl's session had
+  expired, and `gh secret set` still ran on the empty stdin and created all
+  three secrets. `gh secret list` then looked like success. `pipefail`
+  changes only the exit code. They were overwritten by the real tokens
+  the same day (confirmed against `fly tokens list -a <app>`). For the 2027
+  renewal: gate the pipes on `fly auth whoami`, and confirm the token in
+  `fly tokens list` rather than trusting `gh secret list`.
+- **Discovered:** log0s-plotline-api also carries an app token named
+  `flyctl deploy token` (created by Ryan, expires 2140-05-13), in addition
+  to `gha-api`. Whether CI's `FLY_API_TOKEN` is that token or an org or
+  personal token is settled when the old token is identified for revocation.
 
 ## Accepted, with reasons
 

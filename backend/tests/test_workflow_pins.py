@@ -73,3 +73,23 @@ def test_flyctl_is_pinned_and_checksum_verified_before_it_runs() -> None:
         assert m, f"{name}: no sha256sum -c of the download"
         assert install.index(m.group(0)) < install.index("tar -x"), name
         assert f'-o "{m.group(1)}"' in install, f"{name}: checks a different file"
+
+
+_TOKEN_REF = re.compile(r"FLY_API_TOKEN:\s*\$\{\{\s*secrets\.(\w+)\s*\}\}")
+
+
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_each_deploy_job_uses_its_own_app_scoped_token() -> None:
+    """SEC-19: one shared FLY_API_TOKEN covered every app; each job gets its own."""
+    expected = {
+        "deploy-api": "FLY_TOKEN_API",
+        "deploy-worker": "FLY_TOKEN_WORKER",
+        "deploy-titiler": "FLY_TOKEN_TITILER",
+    }
+    text = _DEPLOY.read_text()
+    jobs = _steps_by_job(text)
+    for name, secret in expected.items():
+        deploy = next(s for s in jobs[name] if "flyctl deploy" in s)
+        assert _TOKEN_REF.findall(deploy) == [secret], name
+    for path in sorted(_WORKFLOWS.glob("*.yml")):
+        assert "secrets.FLY_API_TOKEN" not in path.read_text(), path.name
