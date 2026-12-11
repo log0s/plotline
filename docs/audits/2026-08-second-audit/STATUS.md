@@ -1335,15 +1335,17 @@ maplibre 4/5 and vite 5/6.
   tile wherever both are opaque. The old comment claimed components only
   fill gaps. The behaviour is kept and pinned
   (`test_later_tile_wins_where_both_are_opaque`); the comment is
-  corrected. **Open, Ryan's call:** should the primary win? Changing it
-  would re-order the composite and re-render existing previews.
+  corrected. ~~**Open, Ryan's call:** should the primary win? Changing it
+  would re-order the composite and re-render existing previews.~~
+  **Resolved:** `beecf29`, 2026-12-11 (committed, not pushed). Ryan's
+  call: the primary wins. See the push predictions below.
 - **Closed: renderer test gap** (from the Pillow pass). `decode_tile` and
   `composite_tiles` have 6 tests; 5 mutations are caught; real renders
   keep the same hashes after the extraction.
 - **Process error, recorded:** the first step-1 browser smoke tested the
   wrong bundle (a stale `vite preview` held the port). Caught from the
   log, harness fixed, step 1 rerun; details in the report.
-- **Pre-existing, unchanged:** `prettier --check` fails on
+- ~~**Pre-existing, unchanged:**~~ **Resolved:** `61a105c`, 2026-12-11. `prettier --check` failed on
   `src/api/client.ts` and `src/components/SearchBar.tsx` on `main`.
 - **PREDICTION (push of this batch):**
   - CI: `changes` marks backend and frontend. `test` (768 passed),
@@ -1384,6 +1386,31 @@ maplibre 4/5 and vite 5/6.
   - A headless smoke of `plotline.land/explore/<hudson-yards>`, with
     every non-GET request aborted, shows 0 page errors and tiles
     returning 200.
+- **Primary-wins re-render (`beecf29`, 2026-12-11):** `composite_tiles`
+  now paints in reverse, so `tiles[0]` sits on top. All six featured
+  previews were re-rendered locally. Before the change, the local renders
+  were byte-identical to the committed JPEGs, so the local stack
+  reproduces them. The input tile hashes are unchanged. hudson-yards
+  (3 tiles, 1,040 px changed, a 70 px seam) and
+  navy-yard-capitol-riverfront (3 tiles, 25,910 px, a 186 px strip) got
+  new JPEGs. The four single-tile previews are byte-identical.
+- **Discovered, not fixed: Navy Yard preview has a black corner.** A
+  215×90 px region at the bottom right (x 457–671, y 198–287 of
+  672×288) is black in both the old
+  and new render: none of the snapshot's 3 COGs covers it. The
+  black-canvas fallback is working as designed. Options: a different
+  snapshot, a smaller `half_side_m` for that card, or accept it.
+  **Open, Ryan's call;** it is visible on the landing page today.
+- **PREDICTION (push of `beecf29`, `61a105c` and this docs commit):**
+  - CI: `changes` marks backend and frontend. `test` (781 passed:
+    780 + 1 new), `test-frontend`, `deploy-api` and `deploy-worker` pass;
+    `deploy-titiler` skips. Cloudflare Pages builds; formatting only, so
+    the JS behaves the same.
+  - Live `/static/featured/hudson-yards.jpg` and
+    `/static/featured/navy-yard-capitol-riverfront.jpg` serve sha256
+    prefixes `ee8492fe049b5df4` and `88dcdb7b81748a12`. The other four
+    stay `597c0784…`, `bde07110…`, `0a3903b8…` and `9f2850b3…`.
+  - No DB change: `preview_image_url` values are the same paths.
 
 ## Accepted, with reasons
 

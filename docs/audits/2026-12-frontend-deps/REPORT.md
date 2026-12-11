@@ -79,3 +79,9 @@ valid: the stale server was serving that same baseline bundle.
    `src/api/client.ts` and `src/components/SearchBar.tsx` on `main` too.
 5. `npm audit` found `ws` (GHSA-37g9-w4hg-h9qr, high, dev-only) before
    GitHub had an alert for it.
+
+**Later (2026-12-11):** Finding 3 is resolved in `beecf29`. Ryan decided
+the primary scene wins. Of the six featured previews, only hudson-yards
+and navy-yard-capitol-riverfront changed (both are 3-tile mosaics).
+Finding 4 is resolved in `61a105c` (prettier). Both are committed, not
+pushed.
