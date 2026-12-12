@@ -21,9 +21,16 @@ from app.config import get_settings
 
 settings = get_settings()
 
+# The API machine suspends when idle (fly.toml) and wakes with a pool full of
+# connections the far side has silently dropped. Pre-ping alone cannot detect
+# that: the ping is never acknowledged and the kernel retries it for ~15
+# minutes, hanging the request. pool_recycle replaces anything old enough to
+# have slept; tcp_user_timeout bounds the ping on whatever is left.
 engine = create_engine(
     settings.database_url,
-    pool_pre_ping=True,  # detect stale connections
+    pool_pre_ping=True,
+    pool_recycle=240,
+    connect_args={"tcp_user_timeout": 5000},
     pool_size=10,
     max_overflow=20,
     echo=(settings.app_env == "development"),
@@ -75,6 +82,9 @@ import threading  # noqa: E402
 
 import redis as _redis_lib  # noqa: E402
 import redis.asyncio as _redis_async_lib  # noqa: E402
+from redis.asyncio.retry import Retry as _AsyncRetry  # noqa: E402
+from redis.backoff import NoBackoff  # noqa: E402
+from redis.retry import Retry as _Retry  # noqa: E402
 
 # Without these, a Redis whose TCP connection is up but which has stopped
 # answering blocks forever: the health probe, every rate-limit check, and
@@ -82,6 +92,10 @@ import redis.asyncio as _redis_async_lib  # noqa: E402
 # `except (RedisError, OSError)` never gets the chance to fire. Matches the
 # 2-second statement_timeout the DB probe above uses for the same reason.
 _REDIS_TIMEOUT = 2
+
+# One retry, on a fresh connection: the first command after a suspend can land
+# on a dead socket, and the fail-closed rate limiter turns that into a 503.
+_REDIS_RETRIES = 1
 
 _redis_lock = threading.Lock()
 _async_redis_lock = threading.Lock()
@@ -103,6 +117,7 @@ def get_redis() -> _redis_lib.Redis[bytes]:
                     decode_responses=False,
                     socket_timeout=_REDIS_TIMEOUT,
                     socket_connect_timeout=_REDIS_TIMEOUT,
+                    retry=_Retry(NoBackoff(), _REDIS_RETRIES),
                 )
     return _redis_client
 
@@ -120,6 +135,7 @@ def get_async_redis() -> _redis_async_lib.Redis[bytes]:
                     decode_responses=False,
                     socket_timeout=_REDIS_TIMEOUT,
                     socket_connect_timeout=_REDIS_TIMEOUT,
+                    retry=_AsyncRetry(NoBackoff(), _REDIS_RETRIES),
                 )
                 _async_redis_clients[loop] = client
     return client
