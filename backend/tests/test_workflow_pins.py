@@ -95,6 +95,17 @@ def test_each_deploy_job_uses_its_own_app_scoped_token() -> None:
         assert "secrets.FLY_API_TOKEN" not in path.read_text(), path.name
 
 
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_api_deploy_boots_the_new_image_and_checks_its_sha() -> None:
+    """SL-1: a deploy to a suspended API leaves it stopped, migrations unrun."""
+    steps = _steps_by_job(_DEPLOY.read_text())["deploy-api"]
+    deploy = next(i for i, s in enumerate(steps) if "flyctl deploy" in s)
+    checks = [s for s in steps[deploy + 1 :] if "/api/v1/health" in s]
+    assert len(checks) == 1
+    assert '"$live" = "$GITHUB_SHA"' in checks[0]
+    assert "exit 1" in checks[0]
+
+
 @pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
 def test_workflow_token_is_read_only() -> None:
     """SEC-19: GITHUB_TOKEN gets contents: read, and no job widens it."""

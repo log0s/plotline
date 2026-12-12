@@ -251,6 +251,22 @@ jobs:
             --build-arg BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_API }}
+      # flyctl leaves a sleeping machine stopped after updating it, and
+      # migrations only run when the API boots. Wake it, and go red unless
+      # the commit just deployed is the one answering.
+      - name: Boot the new image and confirm it is live
+        run: |
+          for attempt in $(seq 1 12); do
+            live=$(curl -s --max-time 30 https://log0s-plotline-api.fly.dev/api/v1/health | jq -r '.version.sha // empty' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "live: $live"
+              exit 0
+            fi
+            echo "attempt $attempt: live is '${live:-no answer}', want $GITHUB_SHA"
+            sleep 5
+          done
+          echo "::error::deployed $GITHUB_SHA but the API is not serving it; migrations may not have run"
+          exit 1
 
   deploy-worker:
     needs: [changes, test]
