@@ -1556,6 +1556,14 @@ worker v89, Titiler v13). Suspend is live on both apps.*
   passed, the boot step printed `live: e6f86fa…`, counts are still 1/1/2. The
   cold-load half of the prediction is not scored yet. Pools were filled at
   03:11Z so the next first load tests them.
+- **OBSERVED (Redis fix, first load after 60 minutes asleep, 2026-12-13
+  05:04Z, on `e6f86fa`): confirmed, on one run.** 2.23 + 1.81 + 3.23 =
+  **7.3 s**, all 200; warm 1.8 s. `imagery` was 1.81 s against a prediction of
+  under 2 s, and its "before" runs were 2.87, 3.18 and 4.12 s. The total is
+  inside the 5 to 8 s range but above the 6.5 s estimate. Against the 9.1 s
+  "before" average that is about 1.8 s saved, nearly all of it in `imagery`.
+  - The other two requests did not change: `featured` about 2.2 s, tile about
+    3.2 s. The tile request is also what wakes Titiler.
 
 ## Accepted, with reasons
 
