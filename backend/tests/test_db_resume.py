@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from asyncio import StreamWriter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 import pytest
@@ -22,12 +26,13 @@ def test_engine_bounds_connections_that_died_during_suspend() -> None:
     assert 0 < db.engine.pool._recycle < 300
 
 
-@pytest.mark.asyncio
-async def test_first_redis_command_after_a_dead_connection_succeeds() -> None:
-    dead: set[asyncio.StreamWriter] = set()
-    live: set[asyncio.StreamWriter] = set()
+@asynccontextmanager
+async def _redis_that_can_die() -> AsyncIterator[tuple[set[StreamWriter], set[StreamWriter]]]:
+    """A fake Redis. Connections moved into ``dead`` stay open and stop answering."""
+    live: set[StreamWriter] = set()
+    dead: set[StreamWriter] = set()
 
-    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def serve(reader: asyncio.StreamReader, writer: StreamWriter) -> None:
         live.add(writer)
         while data := await reader.read(4096):
             if writer not in dead:
@@ -38,11 +43,36 @@ async def test_first_redis_command_after_a_dead_connection_succeeds() -> None:
     url = f"redis://127.0.0.1:{server.sockets[0].getsockname()[1]}/0"
     with patch.object(db.settings, "redis_url", url), patch.object(db, "_REDIS_TIMEOUT", 0.2):
         try:
-            client = db.get_async_redis()
-            assert await client.ping()
-            dead |= live
-            assert await client.ping()
+            yield live, dead
         finally:
             await db.close_async_redis()
             server.close()
-    assert len(live) == 2
+
+
+@pytest.mark.asyncio
+async def test_first_redis_command_after_a_dead_connection_succeeds() -> None:
+    async with _redis_that_can_die() as (live, dead):
+        client = db.get_async_redis()
+        assert await client.ping()
+        dead |= live
+        assert await client.ping()
+        assert len(live) == 2
+
+
+@pytest.mark.asyncio
+async def test_idle_async_redis_skips_dead_connections_without_waiting() -> None:
+    async with _redis_that_can_die() as (live, dead):
+        with patch.object(db, "_REDIS_RETRIES", 0):
+            first = db.get_async_redis()
+            assert await first.ping()
+            assert db.get_async_redis() is first
+            dead |= live
+            db._async_redis_last_used[asyncio.get_running_loop()] -= db._MAX_IDLE_S + 1
+            assert await db.get_async_redis().ping()
+
+
+def test_idle_sync_redis_is_replaced() -> None:
+    first = db.get_redis()
+    assert db.get_redis() is first
+    with patch.object(db, "_redis_last_used", time.time() - db._MAX_IDLE_S - 1):
+        assert db.get_redis() is not first

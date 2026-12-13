@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Uuid, bindparam, select
+from sqlalchemy import Uuid, bindparam, func, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError
@@ -542,6 +542,10 @@ def update_timeline_request_status(
         return False
 
     request.status = status
+    # Explicit because a redelivered run goes processing -> processing: with
+    # nothing changed, onupdate never fires and the run inherits the dead
+    # attempt's age, so a re-POST could take it over while it is running.
+    request.updated_at = func.now()
     if status in _TERMINAL_REQUEST_STATUSES:
         request.completed_at = datetime.now(tz=UTC)
     if error_message:

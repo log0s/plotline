@@ -1517,6 +1517,36 @@ async def test_redelivered_message_does_not_rerun_a_finished_request(
 
 
 @pytest.mark.asyncio
+async def test_redelivered_run_is_not_mistaken_for_the_attempt_that_died(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """A killed run's message comes back after ~60 minutes, past the stale limit (SL-6)."""
+    from app.services.imagery import get_or_create_timeline_request
+    from app.tasks.timeline import _run_timeline_inner
+
+    request_id = _seed_request(committing_db, "processing", age_minutes=60)
+    reposts: list[tuple[uuid.UUID, bool]] = []
+
+    async def repost_mid_run(*_args: object) -> int:
+        with committing_db() as db:
+            running = db.get(TimelineRequest, request_id)
+            assert running is not None
+            with patch("app.services.imagery._find_reusable_request", return_value=running):
+                request, created = get_or_create_timeline_request(db, running.parcel_id)
+            reposts.append((request.id, created))
+        return 1
+
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch("app.tasks.timeline._fetch_usgs_topo", side_effect=repost_mid_run),
+    ):
+        result = await _run_timeline_inner(str(request_id))
+
+    assert reposts == [(request_id, False)]
+    assert result["status"] != "failed"
+
+
+@pytest.mark.asyncio
 async def test_run_that_outlives_its_takeover_leaves_the_request_failed(
     committing_db: sessionmaker[Session],
 ) -> None:

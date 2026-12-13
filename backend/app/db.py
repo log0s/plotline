@@ -21,6 +21,11 @@ from app.config import get_settings
 
 settings = get_settings()
 
+# Connections unused for longer than this may have slept through a suspend.
+# Fly suspends after about five idle minutes, so this has to stay below that.
+# Measured on the wall clock: a monotonic clock stops while suspended.
+_MAX_IDLE_S = 240
+
 # The API machine suspends when idle (fly.toml) and wakes with a pool full of
 # connections the far side has silently dropped. Pre-ping alone cannot detect
 # that: the ping is never acknowledged and the kernel retries it for ~15
@@ -29,7 +34,7 @@ settings = get_settings()
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
-    pool_recycle=240,
+    pool_recycle=_MAX_IDLE_S,
     connect_args={"tcp_user_timeout": 5000},
     pool_size=10,
     max_overflow=20,
@@ -79,6 +84,7 @@ def check_db_connection() -> bool:
 
 import asyncio  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 
 import redis as _redis_lib  # noqa: E402
 import redis.asyncio as _redis_async_lib  # noqa: E402
@@ -100,50 +106,63 @@ _REDIS_RETRIES = 1
 _redis_lock = threading.Lock()
 _async_redis_lock = threading.Lock()
 _redis_client: _redis_lib.Redis[bytes] | None = None
+_redis_last_used = 0.0
 # Keyed by event loop: the Celery worker runs each task in its own
 # asyncio.run() loop, and redis.asyncio connections are loop-affine —
 # a single shared client breaks under concurrent tasks.
 _async_redis_clients: dict[asyncio.AbstractEventLoop, _redis_async_lib.Redis[bytes]] = {}
+_async_redis_last_used: dict[asyncio.AbstractEventLoop, float] = {}
+
+
+def _went_idle(last_used: float) -> bool:
+    """Whether a client's connections may have died while the machine slept.
+
+    Callers replace the client rather than disconnect it, so a command still
+    in flight on the old one finishes undisturbed. The retry below covers
+    anything this misses, at the cost of one ``_REDIS_TIMEOUT``.
+    """
+    return time.time() - last_used > _MAX_IDLE_S
 
 
 def get_redis() -> _redis_lib.Redis[bytes]:
     """Return a shared Redis client (binary mode for tile bytes)."""
-    global _redis_client
-    if _redis_client is None:
-        with _redis_lock:
-            if _redis_client is None:
-                _redis_client = _redis_lib.from_url(
-                    settings.redis_url,
-                    decode_responses=False,
-                    socket_timeout=_REDIS_TIMEOUT,
-                    socket_connect_timeout=_REDIS_TIMEOUT,
-                    retry=_Retry(NoBackoff(), _REDIS_RETRIES),
-                )
-    return _redis_client
+    global _redis_client, _redis_last_used
+    with _redis_lock:
+        if _redis_client is None or _went_idle(_redis_last_used):
+            _redis_client = _redis_lib.from_url(
+                settings.redis_url,
+                decode_responses=False,
+                socket_timeout=_REDIS_TIMEOUT,
+                socket_connect_timeout=_REDIS_TIMEOUT,
+                retry=_Retry(NoBackoff(), _REDIS_RETRIES),
+            )
+        _redis_last_used = time.time()
+        return _redis_client
 
 
 def get_async_redis() -> _redis_async_lib.Redis[bytes]:
     """Return an asyncio Redis client bound to the running event loop."""
     loop = asyncio.get_running_loop()
-    client = _async_redis_clients.get(loop)
-    if client is None:
-        with _async_redis_lock:
-            client = _async_redis_clients.get(loop)
-            if client is None:
-                client = _redis_async_lib.from_url(
-                    settings.redis_url,
-                    decode_responses=False,
-                    socket_timeout=_REDIS_TIMEOUT,
-                    socket_connect_timeout=_REDIS_TIMEOUT,
-                    retry=_AsyncRetry(NoBackoff(), _REDIS_RETRIES),
-                )
-                _async_redis_clients[loop] = client
-    return client
+    with _async_redis_lock:
+        client = _async_redis_clients.get(loop)
+        if client is None or _went_idle(_async_redis_last_used[loop]):
+            client = _redis_async_lib.from_url(
+                settings.redis_url,
+                decode_responses=False,
+                socket_timeout=_REDIS_TIMEOUT,
+                socket_connect_timeout=_REDIS_TIMEOUT,
+                retry=_AsyncRetry(NoBackoff(), _REDIS_RETRIES),
+            )
+            _async_redis_clients[loop] = client
+        _async_redis_last_used[loop] = time.time()
+        return client
 
 
 async def close_async_redis() -> None:
     """Close this event loop's async Redis client and release connections."""
-    client = _async_redis_clients.pop(asyncio.get_running_loop(), None)
+    loop = asyncio.get_running_loop()
+    client = _async_redis_clients.pop(loop, None)
+    _async_redis_last_used.pop(loop, None)
     if client is not None:
         # type-ignore: types-redis stubs lag redis 5+, where aclose()
         # replaces the deprecated close()
