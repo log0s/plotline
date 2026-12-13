@@ -12,12 +12,15 @@ each task in its own ``asyncio.run()`` loop.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -159,14 +162,23 @@ def get_async_redis() -> _redis_async_lib.Redis[bytes]:
 
 
 async def close_async_redis() -> None:
-    """Close this event loop's async Redis client and release connections."""
+    """Close this event loop's async Redis client and release connections.
+
+    Over TLS a close waits for the server's reply, which never comes on a
+    connection that died during suspend. That must not raise: this runs in
+    ``finally`` blocks, where it would replace a finished run's result.
+    """
     loop = asyncio.get_running_loop()
     client = _async_redis_clients.pop(loop, None)
     _async_redis_last_used.pop(loop, None)
-    if client is not None:
+    if client is None:
+        return
+    try:
         # type-ignore: types-redis stubs lag redis 5+, where aclose()
         # replaces the deprecated close()
         await client.aclose()  # type: ignore[attr-defined]
+    except (_redis_lib.RedisError, OSError) as exc:
+        logger.warning("Redis close failed: %s", exc)
 
 
 def check_redis_connection() -> bool:

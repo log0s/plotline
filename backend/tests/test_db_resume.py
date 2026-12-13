@@ -71,6 +71,24 @@ async def test_idle_async_redis_skips_dead_connections_without_waiting() -> None
             assert await db.get_async_redis().ping()
 
 
+@pytest.mark.asyncio
+async def test_closing_a_dead_redis_connection_does_not_raise(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Over TLS the close waits for a reply that never comes (SL-8)."""
+
+    async def never_confirmed(_writer: StreamWriter) -> None:
+        await asyncio.Event().wait()
+
+    async with _redis_that_can_die():
+        assert await db.get_async_redis().ping()
+        with patch.object(StreamWriter, "wait_closed", never_confirmed):
+            await db.close_async_redis()
+
+    assert "Redis close failed" in caplog.text
+    assert asyncio.get_running_loop() not in db._async_redis_clients
+
+
 def test_idle_sync_redis_is_replaced() -> None:
     first = db.get_redis()
     assert db.get_redis() is first
