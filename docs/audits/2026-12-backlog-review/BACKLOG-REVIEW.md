@@ -217,6 +217,18 @@ Reasons (a), (b) and (c) are the spec's: (a) a wrong answer or a failure recorde
 
 After deploy, affected parcels need a requeue. Use full scope: a property-only run adds the records, but the page keeps showing the old task status (AA6).
 
+> **Later (2026-12-12): two claims above are wrong.** Both were found by reading
+> the public DC and NYC feeds after this report was committed.
+>
+> - **FV-3:** ordering by date with a cap of 100 is not enough. `1300 %4%` matches
+>   324 rows, because `PROPERTY_ADDRESS` ends in the ZIP, and undated rows sort
+>   first. Filtering on `LAST_SALE_PRICE > 0` leaves 245, so the cap must be higher
+>   than that. The layer allows 2000.
+> - **FV-1:** `450 W 33RD ST` has no sale to find. Its one record is priced at $0,
+>   which the query excludes. The defect is real elsewhere: for `350 W 42ND ST` the
+>   current pattern finds 0 sales and the proposed one finds 271. The wider pattern
+>   returned up to 596 rows in one dataset, so the cap of 200 must rise too.
+
 ### Batch 2: false copy (FV-6)
 
 The record names one sentence. There are three:
@@ -531,6 +543,7 @@ For each confirmed pattern, every site found. Sites the record does not mention 
 1. M7-5, N5, SEC-1, SEC-20, Y4, NORM-27, NORM-29: mark Resolved.
 2. SEC-21: mark Resolved, move the missing CSP to SEC-11, and remove "not pushed".
 3. SL-1, SL-2, SL-7: change "Committed, not pushed" to "Deployed 2026-12-12 at `3bef1cf`". Keep SL-7's long-sleep score open.
+   **Later (2026-12-12):** `0802eb3` records the deploy and confirms the long-sleep score (8.7 s), so SL-7 needs no further check. The three rows still say "not pushed".
 4. Scheduled: remove the M4 entry. To investigate: close the Socrata 404 and rejected-card entries.
 5. NORM-5, NORM-8, NORM-12, NORM-15, NORM-17: move to *Notes for future readers*.
 
@@ -713,6 +726,7 @@ SQL ran against the local development database, which is a sample of 51 parcels 
 7. **Four items are new** (NEW-1 to NEW-4), found during the shape search.
 8. **Some very long STATUS.md rows were first read in shortened form.** Rows behind a FIX or a correction were then re-read further, but not every history note in every row.
 9. **An inventory table was added** as an appendix, because the summary table has no column for the claim or its sites.
+10. **Public county feeds were read after the first commit, against the spec** (2026-12-12). Batch 1 was started and then discarded, so no code changed. The reads are the source of the two corrections in the batch 1 section.
 
 ## Appendix: inventory
 
