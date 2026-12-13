@@ -1512,6 +1512,29 @@ worker v89, Titiler v13). Suspend is live on both apps.*
   three requests of the cold-load script return 200 and total under 15 s. No
   request takes over 10 s. No `Rate limit check failed` line is logged.
   CI runs 791 tests (788 + 3 new). A hang past 15 s falsifies the fix.
+- **OBSERVED (push of `3bef1cf`, run `48938346408`, deployed 2026-12-12
+  05:52Z): CI confirmed for both fixes.** 791 passed; `deploy-api` and
+  `deploy-worker` passed, the other two skipped. The new step printed
+  `live: 3bef1cf…` on attempt 1. SL-1, SL-2 and SL-7 are now **deployed**.
+  **SL-7's long-sleep prediction is not scored yet.** The pool was filled to
+  10 connections at 05:53:18Z so that a later first load tests it. To score
+  it, before opening the site: confirm in `fly logs` that the API has been
+  asleep for at least 60 minutes, then run the cold-load script from
+  `../../ops/2026-12-sleep-execute.md`.
+- **OBSERVED (SL-7, first load after a long sleep, 2026-12-12 23:43:27Z):
+  confirmed.** The API had slept 61 minutes without a break (22:42:17Z to
+  23:43:29Z), on `3bef1cf`. `featured` 2.24 + `imagery` 3.18 + tile 3.31 =
+  **8.7 s**, all 200, none over 10 s, no `Rate limit check failed` line. Warm,
+  straight after: 1.9 s. No request showed the 5 s `tcp_user_timeout` stall,
+  which fits `pool_recycle` replacing the old connections first.
+  - Limit: these three requests don't go through the fail-closed limiter, so
+    the SL-2 half still rests on its test and the local simulation.
+  - This is also cold-load run 2 of 3, and it matches run 1 (8.7 s).
+  - **Likely cause of about 2 s of it (inferred):** in `imagery`, the token
+    mint started about 2 s after the request did. That matches one dead Redis
+    connection timing out (`_REDIS_TIMEOUT = 2`) before the retry. Run 1 showed
+    the same 2 s gap, so this, not Neon, probably explains it. Open, optional:
+    drop old Redis connections on wake.
 
 ## Accepted, with reasons
 
