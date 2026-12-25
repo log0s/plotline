@@ -4,6 +4,13 @@
 Fix: `b39ca74`. **Not on main, not pushed, not deployed.** It lands after
 batch 1 (`d883ed5`, `6aebcde`) is deployed and scored.
 
+*Later (2026-12-24): the owner changed course. The branch was rebased onto
+main at `bd80598` and main was fast-forwarded to it. The fix is on main,
+**not pushed, not deployed**. The prediction rule was retired the same day,
+so nothing below is to be scored. Rebased suite, with PostgreSQL: 798
+passed, 15 skipped. 14 of the 15 need files outside `backend/` and pass
+when the whole repository is mounted.*
+
 Ledger: `../2026-08-second-audit/STATUS.md`, row DS-1 and the predictions under
 "DS-1 on branch". Finding: `../2026-12-dispatch-after-sleep/REPORT.md`, the
 shape-grep table.
