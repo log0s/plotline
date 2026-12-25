@@ -300,6 +300,29 @@ jobs:
             --build-arg BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORKER }}
+      # flyctl counts a stopped machine as "in a good state", so a deploy can
+      # pass with no worker running (OD-2). This assumes an always-on worker:
+      # if it is ever allowed to sleep (SL-9), wake it here first.
+      - name: Confirm a worker is running the new commit
+        run: |
+          for attempt in $(seq 1 12); do
+            running=$(flyctl status --config fly.worker.toml --json | jq -r --arg sha "$GITHUB_SHA" '
+              [.Machines[]
+               | select(.state == "started")
+               | select((.config.standbys // []) == [])
+               | select(.image_ref.labels.GH_SHA == $sha)
+               | .id] | join(" ")' || true)
+            if [ -n "$running" ]; then
+              echo "running $GITHUB_SHA: $running"
+              exit 0
+            fi
+            echo "attempt $attempt: no started worker on $GITHUB_SHA"
+            sleep 5
+          done
+          echo "::error::deployed $GITHUB_SHA but no worker is running it; jobs are not being processed"
+          exit 1
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORKER }}
 
   deploy-titiler:
     needs: changes

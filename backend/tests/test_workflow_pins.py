@@ -106,6 +106,20 @@ def test_api_deploy_boots_the_new_image_and_checks_its_sha() -> None:
     assert "exit 1" in checks[0]
 
 
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_worker_deploy_confirms_a_worker_is_running() -> None:
+    """OD-2: a worker deploy passed while every worker machine was stopped."""
+    steps = _steps_by_job(_DEPLOY.read_text())["deploy-worker"]
+    deploy = next(i for i, s in enumerate(steps) if "flyctl deploy" in s)
+    checks = [s for s in steps[deploy + 1 :] if "flyctl status" in s]
+    assert len(checks) == 1
+    assert 'select(.state == "started")' in checks[0]
+    assert "select((.config.standbys // []) == [])" in checks[0]
+    assert "select(.image_ref.labels.GH_SHA == $sha)" in checks[0]
+    assert '--arg sha "$GITHUB_SHA"' in checks[0]
+    assert "exit 1" in checks[0]
+
+
 @pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
 def test_workflow_token_is_read_only() -> None:
     """SEC-19: GITHUB_TOKEN gets contents: read, and no job widens it."""
