@@ -300,6 +300,10 @@ Stranded-request query:
 
 ## Steps for you
 
+*Later (2026-12-25): scoring is retired (STATUS.md, the note near its top).
+The steps below are kept as written and are no longer to be followed. The
+only step left is one new-address search, as a smoke test.*
+
 Nothing here was run against production. The wrapper is the reconcile's, and
 I ran the three queries on the local database inside it first. Keep the space
 after `<SQL>`.

@@ -492,6 +492,8 @@ Three other points were considered and are not findings: idleness counts from th
 | 10 | Deploys that do not happen | Z7, NV-36 | M | (a), both seen in production | **Alone** |
 | 11 | Limit on tiles and lists | NV-06 | S | (b) | With any batch, if Ryan agrees |
 
+*Later (2026-12-25): on 2026-12-24 the owner changed this order and dropped batch 11. The order in force is in STATUS.md, the "Queue order" row of its "Naive sweep reconcile" section. Do not work from the table above.*
+
 **Order inside rank.** Batches 1 to 10 are wrong answers or hidden failures, ranked by how many visitors they reach. Batch 11 is the only pure exposure. AA4 and NV-07 are also blockers and sit with the work they unblock.
 
 ### Files, traps and what must come first

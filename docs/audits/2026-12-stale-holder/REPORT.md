@@ -129,6 +129,10 @@ skipped with `TEST_POSTGRES_URL` set to the local container. `ruff check`,
 
 ## Steps for you
 
+*Later (2026-12-25): scoring is retired (STATUS.md, the note near its top).
+The steps below are kept as written and are no longer to be followed. The
+only step left is one new-address search, as a smoke test.*
+
 After batch 1 is scored:
 
 1. Merge `ds-1-stale-holder` into main and push.
