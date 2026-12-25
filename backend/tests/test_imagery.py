@@ -132,7 +132,7 @@ def test_dispatch_timeline_task_marks_failed_when_broker_down(db: Session) -> No
     request, _ = get_or_create_timeline_request(db, parcel_id)
 
     with patch("app.tasks.timeline.fetch_imagery_timeline") as mock_task:
-        mock_task.delay.side_effect = OperationalError("broker down")
+        mock_task.apply_async.side_effect = OperationalError("broker down")
         queued = dispatch_timeline_task(db, request)
 
     assert queued is False

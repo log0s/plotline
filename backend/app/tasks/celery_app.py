@@ -12,6 +12,7 @@ import logging
 
 from celery import Celery
 from celery.signals import setup_logging, worker_process_init, worker_ready
+from kombu import Connection
 
 from app.config import get_settings
 from app.logging_config import configure_logging
@@ -49,7 +50,7 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
-    # Nothing reads task results — imagery.py dispatches with .delay() and
+    # Nothing reads task results — imagery.py dispatches the task and
     # polls the timeline_requests table instead — so storing them just fills
     # Redis for a day at a time.
     task_ignore_result=True,
@@ -58,6 +59,29 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
 )
+
+
+def publisher_connection() -> Connection:
+    """A broker connection for one publish, closed afterwards and never reused.
+
+    Celery's pool keeps a publisher's sockets open between dispatches with no
+    timeout. The API machine suspends when idle, the far side drops those
+    sockets without telling us, and the next ``.delay()`` waited on a reply
+    that never came (PB-1). db.py replaces Redis clients old enough to have
+    slept; the pool offers no way to do that, so nothing is kept instead.
+
+    The timeouts bound a Redis that accepts the connection and does not
+    answer. They are set here, not in ``broker_transport_options``, because
+    that setting also reaches the worker's consumer connection.
+    """
+    from app import db
+
+    return celery_app.connection_for_write(
+        transport_options={
+            "socket_timeout": db._REDIS_TIMEOUT,
+            "socket_connect_timeout": db._REDIS_TIMEOUT,
+        }
+    )
 
 
 def configure_worker_logging(**kwargs: object) -> None:

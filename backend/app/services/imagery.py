@@ -379,6 +379,24 @@ def get_or_create_timeline_request(
     return _create_queued_request(db, parcel_id)
 
 
+def _publish_timeline_task(request_id: str) -> None:
+    """Send the job on its own connection, with one retry on a fresh one.
+
+    The same bound db.py puts on its Redis clients, so a broker that stopped
+    answering fails the dispatch in seconds instead of hanging the search.
+    """
+    from app import db as connections
+    from app.tasks.celery_app import publisher_connection
+    from app.tasks.timeline import fetch_imagery_timeline
+
+    with publisher_connection() as connection:
+        fetch_imagery_timeline.apply_async(
+            (request_id,),
+            connection=connection,
+            retry_policy={"max_retries": connections._REDIS_RETRIES},
+        )
+
+
 def dispatch_timeline_task(db: Session, request: TimelineRequest) -> bool:
     """Queue the Celery job for a request; mark it failed if the broker is down.
 
@@ -388,10 +406,8 @@ def dispatch_timeline_task(db: Session, request: TimelineRequest) -> bool:
     from kombu.exceptions import OperationalError as KombuOperationalError
     from redis.exceptions import RedisError
 
-    from app.tasks.timeline import fetch_imagery_timeline
-
     try:
-        fetch_imagery_timeline.delay(str(request.id))
+        _publish_timeline_task(str(request.id))
     except (KombuOperationalError, RedisError, OSError) as exc:
         logger.error(
             "Failed to dispatch timeline task",
