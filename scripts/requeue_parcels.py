@@ -65,25 +65,26 @@ To make the ordering mechanical rather than a thing the operator has to
 remember, the script requires the operator to pass *exactly one* of two flags, and
 refuses to queue anything otherwise:
 
-* ``--require-sha <prefix>``. The script fetches ``/api/v1/health`` from the
-  running API before touching the database, reads ``version.sha`` — the SHA
-  baked into the deployed image — and requires it to match. The operator
-  passes the SHA of the deploy that carries the geometry fix. This is a
-  prefix match against what prod reports; it does *not* walk commit history,
-  so passing a SHA that merely contains the fix in its ancestry is the
-  operator's judgement, not something the script verifies.
+* ``--require-sha <prefix>``. Before touching the database the script reads
+  the SHA baked into the image it is running from, and requires it to
+  match. That is the worker's code only on a worker machine, so anywhere
+  else (the API's machine, a local container) this flag is a refusal: run
+  the script on ``plotline-worker``. It used to ask the API's
+  ``/api/v1/health``, and passed while the worker ran older code (NV-37).
+  The operator passes the SHA of the deploy that carries the geometry fix.
+  This is a prefix match; it does *not* walk commit history, so passing a
+  SHA that merely contains the fix in its ancestry is the operator's
+  judgement, not something the script verifies. It vouches for the machine
+  the script is on, not for the worker app's other machine.
 * ``--skip-deploy-check``, which logs a warning naming what was skipped and
   proceeds anyway. This is the sanctioned path for uses that do not depend
-  on scene geometry.
+  on scene geometry, and the only one for a local run.
 
 Neither flag is a refusal, and so is both: a bare invocation is not allowed
 to fall through on a warning, because the likely operator is running from
 shell history days later and a warning in scrollback is not a gate.
 
-The health URL defaults to ``api_internal_url`` from settings (correct when
-running via ``docker compose exec api``); ``--api-url`` overrides it. A
-health endpoint that cannot be reached, or that reports ``sha`` as
-``unknown``, is a refusal — not a pass.
+An image that reports its SHA as ``unknown`` is a refusal, not a pass.
 
 Note on the entry point: this uses ``_create_queued_request`` rather than
 ``get_or_create_timeline_request``, matching ``revalidate_landsat.py`` and
@@ -97,23 +98,25 @@ the rest of the batch.
 The gate runs for ``--dry-run`` too, so a dry run tells you whether the real
 run would be allowed.
 
-Usage (API + worker must be running):
-    docker compose exec api python scripts/requeue_parcels.py \
+Usage, on a ``plotline-worker`` machine:
+    python scripts/requeue_parcels.py \
         --require-sha <sha> --dry-run <id> [<id> ...]
-    docker compose exec api python scripts/requeue_parcels.py \
+    python scripts/requeue_parcels.py \
         --require-sha <sha> <id> [<id> ...]
+    python scripts/requeue_parcels.py \
+        --require-sha <sha> --from-ledger --dry-run
+    python scripts/requeue_parcels.py \
+        --require-sha <sha> --from-ledger --sources census_decennial \
+        --include-absent-api
+    python scripts/requeue_parcels.py \
+        --require-sha <sha> --from-ledger --sources census_decennial \
+        --include-absent-api --groups 2000
+
+Usage, locally (API + worker must be running):
     docker compose exec api python scripts/requeue_parcels.py \
         --skip-deploy-check <id> [<id> ...]
     docker compose exec api python scripts/requeue_parcels.py \
         --skip-deploy-check --sources naip <id>
-    docker compose exec api python scripts/requeue_parcels.py \
-        --require-sha <sha> --from-ledger --dry-run
-    docker compose exec api python scripts/requeue_parcels.py \
-        --require-sha <sha> --from-ledger --sources census_decennial \
-        --include-absent-api
-    docker compose exec api python scripts/requeue_parcels.py \
-        --require-sha <sha> --from-ledger --sources census_decennial \
-        --include-absent-api --groups 2000
 """
 
 from __future__ import annotations
@@ -135,7 +138,7 @@ from app.models.parcels import Parcel, TimelineRequest
 from app.services import imagery as imagery_service
 from app.services import ledger as ledger_service
 from app.services.admission import AdmissionRefused
-from app.services.deploy import fetch_deployed_version
+from app.services.deploy import worker_image_version
 
 logger = structlog.get_logger(__name__)
 
@@ -151,25 +154,14 @@ _WHY = (
 )
 
 
-def _fetch_deployed_sha(api_url: str) -> str:
-    """Return ``version.sha`` from the running API's health endpoint.
-
-    Raises ``RuntimeError`` with an operator-readable message on anything
-    that leaves the SHA unknown. The fetch itself lives in
-    ``app.services.deploy`` so this gate and ``revalidate_landsat.py``'s
-    ``--skip-swept-since`` read the same endpoint the same way.
-    """
-    return fetch_deployed_version(api_url).sha
-
-
 def _refuse(deployed: str, required: str) -> NoReturn:
     print("REFUSING to re-queue — deployment gate failed.", file=sys.stderr)
-    print(f"  prod is running: {deployed}", file=sys.stderr)
+    print(f"  worker image:    {deployed}", file=sys.stderr)
     print(f"  required:        {required}", file=sys.stderr)
     print(f"  why: {_WHY}.", file=sys.stderr)
     print(
         "  Pass --require-sha <prefix> matching a deploy that carries the "
-        "geometry fix, or --skip-deploy-check to override.",
+        "geometry fix, on a worker machine, or --skip-deploy-check to override.",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -178,7 +170,7 @@ def _refuse(deployed: str, required: str) -> NoReturn:
 def _refuse_flags(problem: str) -> NoReturn:
     print(f"REFUSING to re-queue — {problem}", file=sys.stderr)
     print(
-        "  --require-sha <prefix>   the deployed API must report this SHA",
+        "  --require-sha <prefix>   this worker's image must be built from this SHA",
         file=sys.stderr,
     )
     print(
@@ -189,11 +181,11 @@ def _refuse_flags(problem: str) -> NoReturn:
     sys.exit(1)
 
 
-def _check_deploy_gate(api_url: str, require_sha: str | None, skip: bool) -> None:
-    """Exit nonzero unless the deployed SHA is vouched for, or the gate is skipped.
+def _check_deploy_gate(require_sha: str | None, skip: bool) -> None:
+    """Exit nonzero unless the worker's SHA is vouched for, or the gate is skipped.
 
     Exactly one of ``require_sha`` / ``skip`` must be given; neither and both
-    are refusals, checked before any network or database access.
+    are refusals, checked before any database access.
     """
     if require_sha and skip:
         _refuse_flags("--require-sha and --skip-deploy-check are mutually exclusive.")
@@ -201,7 +193,7 @@ def _check_deploy_gate(api_url: str, require_sha: str | None, skip: bool) -> Non
     if skip:
         logger.warning(
             "deploy_check_skipped",
-            skipped="verification that the deployed API carries the imagery "
+            skipped="verification that the worker's code carries the imagery "
             "geometry fix (point-in-footprint instead of point-in-bbox)",
             danger=_WHY,
         )
@@ -211,12 +203,12 @@ def _check_deploy_gate(api_url: str, require_sha: str | None, skip: bool) -> Non
         _refuse_flags("no deployment gate given. Pass exactly one of:")
 
     try:
-        deployed = _fetch_deployed_sha(api_url)
+        deployed = worker_image_version().sha
     except RuntimeError as exc:
         _refuse(f"unknown — {exc}", require_sha)
 
     if deployed.lower().startswith(require_sha.lower()):
-        print(f"Deploy gate passed — prod is running {deployed}.")
+        print(f"Deploy gate passed — this worker image is {deployed}.")
         return
 
     _refuse(deployed, require_sha)
@@ -361,14 +353,9 @@ def main() -> None:
         "attempts stays excluded regardless of this flag",
     )
     parser.add_argument(
-        "--api-url",
-        default=get_settings().api_internal_url,
-        help="Base URL of the running API to read /api/v1/health from",
-    )
-    parser.add_argument(
         "--require-sha",
-        help="Git SHA prefix the deployed API must report before re-queuing "
-        "(required unless --skip-deploy-check)",
+        help="Git SHA prefix this worker's image must be built from before "
+        "re-queuing (required unless --skip-deploy-check)",
     )
     parser.add_argument(
         "--skip-deploy-check",
@@ -407,7 +394,7 @@ def main() -> None:
                 f"(choose from {', '.join(SELECTABLE_SOURCES)})"
             )
 
-    _check_deploy_gate(args.api_url, args.require_sha, args.skip_deploy_check)
+    _check_deploy_gate(args.require_sha, args.skip_deploy_check)
 
     try:
         parcel_ids = [uuid.UUID(raw) for raw in args.parcel_ids]
@@ -436,11 +423,7 @@ def main() -> None:
         print(f"Ledger selected {groups} group(s) across {len(targets)} parcel(s).")
     else:
         targets = [pid for pid in parcel_ids if pid in known]
-        declared = (
-            sorted({ledger_service.task_source_for(s) for s in sources})
-            if sources
-            else None
-        )
+        declared = sorted({ledger_service.task_source_for(s) for s in sources}) if sources else None
         scope = dict.fromkeys(targets, declared)
 
     if not targets:

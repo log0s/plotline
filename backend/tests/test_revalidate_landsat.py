@@ -24,6 +24,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.services import deploy
 from app.services.admission import AdmissionRefused
 
 _HERE = Path(__file__).resolve()
@@ -137,18 +138,16 @@ def _version(sha: str, built: datetime | None) -> SimpleNamespace:
 def test_resolve_cutoff_returns_the_build_time_of_a_matching_deploy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        script, "fetch_deployed_version", lambda url: _version("bc1125cdabc", CUTOFF)
-    )
-    assert script.resolve_cutoff("http://api", "bc1125c") == CUTOFF
+    monkeypatch.setattr(script, "worker_image_version", lambda: _version("bc1125cdabc", CUTOFF))
+    assert script.resolve_cutoff("bc1125c") == CUTOFF
 
 
 def test_resolve_cutoff_refuses_when_prod_runs_a_different_sha(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(script, "fetch_deployed_version", lambda url: _version("deadbeef", CUTOFF))
+    monkeypatch.setattr(script, "worker_image_version", lambda: _version("deadbeef", CUTOFF))
     with pytest.raises(SystemExit) as exc_info:
-        script.resolve_cutoff("http://api", "bc1125c")
+        script.resolve_cutoff("bc1125c")
 
     assert exc_info.value.code == 1
     assert "deadbeef" in capsys.readouterr().err
@@ -157,12 +156,31 @@ def test_resolve_cutoff_refuses_when_prod_runs_a_different_sha(
 def test_resolve_cutoff_refuses_an_image_with_no_build_time(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(script, "fetch_deployed_version", lambda url: _version("bc1125cdabc", None))
+    monkeypatch.setattr(script, "worker_image_version", lambda: _version("bc1125cdabc", None))
     with pytest.raises(SystemExit) as exc_info:
-        script.resolve_cutoff("http://api", "bc1125c")
+        script.resolve_cutoff("bc1125c")
 
     assert exc_info.value.code == 1
     assert "--since" in capsys.readouterr().err
+
+
+def test_resolve_cutoff_reads_the_worker_image_and_refuses_anywhere_else(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """NV-37: the cutoff named the API's build while the worker ran another."""
+    stamp = SimpleNamespace(git_sha="bc1125cdabc", built_at=CUTOFF.isoformat())
+    monkeypatch.setattr(deploy, "get_settings", lambda: stamp)
+
+    monkeypatch.setenv("FLY_APP_NAME", deploy.WORKER_APP)
+    assert script.resolve_cutoff("bc1125c") == CUTOFF
+
+    monkeypatch.setenv("FLY_APP_NAME", "log0s-plotline-api")
+    with pytest.raises(SystemExit) as exc_info:
+        script.resolve_cutoff("bc1125c")
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "log0s-plotline-api" in err
+    assert "--since" in err
 
 
 # ── The wait budget ───────────────────────────────────────────────────────────

@@ -4,23 +4,33 @@ The script lives outside the backend package, so it is loaded by path.
 Every test exercises ``_check_deploy_gate`` directly: the gate runs before
 any database access, so nothing here needs a session.
 
-The health fetch moved to ``app.services.deploy``; these patch ``httpx.get``
-on the module itself, which both that module and this script resolve
-through, so the gate's behaviour is still what is under test.
+The gate reads the worker image the script is running in
+(``app.services.deploy.worker_image_version``), not the API's health
+endpoint: that one passed while the worker ran older code (NV-37). The
+tests set what a machine would give it, ``FLY_APP_NAME`` and the image's
+build stamp.
+
+Delete-the-fix: put the health fetch back in ``_check_deploy_gate`` and
+``test_require_sha_is_judged_on_the_worker_image_not_the_api`` fails; drop
+the ``FLY_APP_NAME`` check from ``worker_image_version`` and the two
+``test_require_sha_refuses_*`` tests about where the script runs fail.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import sys
+import tomllib
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
+
+from app.services import deploy
 
 _HERE = Path(__file__).resolve()
 # Repo layout puts scripts/ beside backend/; the container copies it to /app/scripts.
@@ -29,6 +39,7 @@ _SCRIPT = next(
     for p in _HERE.parents
     if (p / "scripts" / "requeue_parcels.py").exists()
 )
+_FLY_WORKER_TOML = _HERE.parents[2] / "fly.worker.toml"
 
 
 def _load_script() -> ModuleType:
@@ -43,74 +54,109 @@ def _load_script() -> ModuleType:
 script = _load_script()
 
 
-class _Response:
-    def __init__(self, status_code: int, payload: Any) -> None:
-        self.status_code = status_code
-        self._payload = payload
-
-    def json(self) -> Any:
-        return self._payload
-
-
-def _health(sha: str, status_code: int = 200) -> _Response:
-    return _Response(status_code, {"status": "ok", "version": {"sha": sha}})
+def _machine(
+    monkeypatch: pytest.MonkeyPatch, app: str | None, sha: str, built: str = "unknown"
+) -> None:
+    """Make this process look like one on ``app``'s machine, in an image built from ``sha``."""
+    if app is None:
+        monkeypatch.delenv("FLY_APP_NAME", raising=False)
+    else:
+        monkeypatch.setenv("FLY_APP_NAME", app)
+    monkeypatch.setattr(
+        deploy, "get_settings", lambda: SimpleNamespace(git_sha=sha, built_at=built)
+    )
 
 
 @pytest.fixture
-def no_http(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record health calls, failing loudly if one is made unexpectedly."""
+def no_version_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record reads of the image's version, failing loudly if one is made unexpectedly."""
     calls: list[str] = []
 
-    def _get(url: str, **kwargs: Any) -> _Response:
-        calls.append(url)
-        raise AssertionError(f"unexpected health request to {url}")
+    def _read() -> deploy.DeployedVersion:
+        calls.append("read")
+        raise AssertionError("unexpected read of the worker image's version")
 
-    monkeypatch.setattr(httpx, "get", _get)
+    monkeypatch.setattr(script, "worker_image_version", _read)
     return calls
 
 
 def test_matching_sha_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: _health("abc123def456"))
-    script._check_deploy_gate("http://api:8000", "abc123", skip=False)
+    _machine(monkeypatch, deploy.WORKER_APP, "abc123def456")
+    script._check_deploy_gate("abc123", skip=False)
 
 
 def test_mismatched_sha_refuses(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: _health("abc123def456"))
+    _machine(monkeypatch, deploy.WORKER_APP, "abc123def456")
     with pytest.raises(SystemExit) as exc:
-        script._check_deploy_gate("http://api:8000", "999999", skip=False)
+        script._check_deploy_gate("999999", skip=False)
     assert exc.value.code == 1
     err = capsys.readouterr().err
     assert "REFUSING" in err
     assert "abc123def456" in err
 
 
-def test_unreachable_health_refuses(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    def _boom(*a: Any, **k: Any) -> _Response:
-        raise httpx.ConnectError("connection refused")
+def test_require_sha_is_judged_on_the_worker_image_not_the_api(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """NV-37: the API reports the wanted SHA while the worker runs an older one."""
 
-    monkeypatch.setattr(httpx, "get", _boom)
+    def _api_health(*a: Any, **k: Any) -> Any:
+        payload = {"status": "ok", "version": {"sha": "abc123def456"}}
+        return SimpleNamespace(status_code=200, json=lambda: payload)
+
+    monkeypatch.setattr(httpx, "get", _api_health)
+    _machine(monkeypatch, deploy.WORKER_APP, "0ld0ld0ld0ld")
     with pytest.raises(SystemExit) as exc:
-        script._check_deploy_gate("http://api:8000", "abc123", skip=False)
+        script._check_deploy_gate("abc123", skip=False)
     assert exc.value.code == 1
-    assert "could not reach" in capsys.readouterr().err
+    assert "0ld0ld0ld0ld" in capsys.readouterr().err
 
 
-def test_unknown_sha_refuses(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: _health("unknown"))
+def test_require_sha_refuses_on_the_api_machine(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """Same image, same SHA, wrong app: it says nothing about the worker."""
+    _machine(monkeypatch, "log0s-plotline-api", "abc123def456")
     with pytest.raises(SystemExit) as exc:
-        script._check_deploy_gate("http://api:8000", "abc123", skip=False)
+        script._check_deploy_gate("abc123", skip=False)
     assert exc.value.code == 1
-    assert "unknown" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "log0s-plotline-api" in err
+    assert f"Run the script on {deploy.WORKER_APP}" in err
 
 
-def test_skip_deploy_check_proceeds_without_calling_health(no_http: list[str]) -> None:
-    script._check_deploy_gate("http://api:8000", None, skip=True)
-    assert no_http == []
+def test_require_sha_refuses_off_fly(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    _machine(monkeypatch, None, "abc123def456")
+    with pytest.raises(SystemExit) as exc:
+        script._check_deploy_gate("abc123", skip=False)
+    assert exc.value.code == 1
+    assert "not on a Fly machine" in capsys.readouterr().err
+
+
+def test_unstamped_image_refuses(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    """Not even for an operator who asks for "unknown": the prefix would match."""
+    _machine(monkeypatch, deploy.WORKER_APP, "unknown")
+    with pytest.raises(SystemExit) as exc:
+        script._check_deploy_gate("unknown", skip=False)
+    assert exc.value.code == 1
+    assert "reports its build SHA as 'unknown'" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not _FLY_WORKER_TOML.exists(), reason=f"{_FLY_WORKER_TOML} not present")
+def test_worker_app_name_is_the_one_fly_deploys() -> None:
+    assert tomllib.loads(_FLY_WORKER_TOML.read_text())["app"] == deploy.WORKER_APP
+
+
+def test_skip_deploy_check_proceeds_without_reading_the_version(
+    no_version_read: list[str],
+) -> None:
+    script._check_deploy_gate(None, skip=True)
+    assert no_version_read == []
 
 
 def test_gate_runs_for_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """--dry-run still reports whether the real run would be allowed."""
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: _health("abc123def456"))
+    _machine(monkeypatch, deploy.WORKER_APP, "abc123def456")
     monkeypatch.setattr(
         sys, "argv", ["requeue_parcels.py", "--dry-run", "--require-sha", "999999", "not-a-uuid"]
     )
@@ -131,22 +177,22 @@ def test_groups_without_from_ledger_refuses(monkeypatch: pytest.MonkeyPatch, cap
     assert "--groups only means something with --from-ledger" in capsys.readouterr().err
 
 
-def test_bare_invocation_refuses_naming_both_flags(no_http: list[str], capsys: Any) -> None:
+def test_bare_invocation_refuses_naming_both_flags(no_version_read: list[str], capsys: Any) -> None:
     with pytest.raises(SystemExit) as exc:
-        script._check_deploy_gate("http://api:8000", None, skip=False)
+        script._check_deploy_gate(None, skip=False)
     assert exc.value.code == 1
-    assert no_http == []
+    assert no_version_read == []
     err = capsys.readouterr().err
     assert "--require-sha" in err
     assert "--skip-deploy-check" in err
     assert "wrong granules" in err
 
 
-def test_both_flags_refuse(no_http: list[str], capsys: Any) -> None:
+def test_both_flags_refuse(no_version_read: list[str], capsys: Any) -> None:
     with pytest.raises(SystemExit) as exc:
-        script._check_deploy_gate("http://api:8000", "abc123", skip=True)
+        script._check_deploy_gate("abc123", skip=True)
     assert exc.value.code == 1
-    assert no_http == []
+    assert no_version_read == []
     assert "mutually exclusive" in capsys.readouterr().err
 
 
@@ -154,7 +200,7 @@ def test_both_flags_refuse(no_http: list[str], capsys: Any) -> None:
 
 
 def test_sources_rejects_an_unknown_value(
-    monkeypatch: pytest.MonkeyPatch, no_http: list[str], capsys: Any
+    monkeypatch: pytest.MonkeyPatch, no_version_read: list[str], capsys: Any
 ) -> None:
     monkeypatch.setattr(
         sys,
@@ -171,7 +217,7 @@ def test_sources_rejects_an_unknown_value(
         script.main()
     assert exc.value.code == 2
     assert "invalid --sources value(s): not_a_source" in capsys.readouterr().err
-    assert no_http == []
+    assert no_version_read == []
 
 
 @pytest.mark.parametrize(

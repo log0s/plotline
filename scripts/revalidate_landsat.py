@@ -42,8 +42,10 @@ timeline request was created after the deploy carrying a given SHA, so a
 follow-up run finishes the fleet rather than re-running what already ran.
 Nothing in the schema records which code a request ran under —
 ``timeline_requests`` has no SHA column — so the SHA is resolved the same
-way ``requeue_parcels.py``'s gate resolves it, against the running API's
-``/api/v1/health``, and the cutoff is that image's ``built`` time.
+way ``requeue_parcels.py``'s gate resolves it, from the worker image this
+script is running in, and the cutoff is that image's ``built`` time. Off
+the worker's machines there is no such answer and the flag refuses; use
+``--since``. (It read the API's ``/api/v1/health`` until NV-37.)
 
 **``built`` is the image build time, not the rollout time.** A request
 created in the gap between the two ran against the *previous* code and
@@ -55,9 +57,11 @@ Usage (API + worker must be running):
     docker compose exec api python scripts/revalidate_landsat.py
     docker compose exec api python scripts/revalidate_landsat.py --dry-run
     docker compose exec api python scripts/revalidate_landsat.py \\
-        --skip-swept-since <sha> --max-wait-minutes 90
-    docker compose exec api python scripts/revalidate_landsat.py \\
         --since 2026-08-25T19:00:00Z
+
+On a ``plotline-worker`` machine:
+    python scripts/revalidate_landsat.py \\
+        --skip-swept-since <sha> --max-wait-minutes 90
 """
 
 from __future__ import annotations
@@ -73,13 +77,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.db import SessionLocal
 from app.logging_config import configure_script_logging
 from app.models.parcels import TimelineRequest
 from app.services import imagery as imagery_service
 from app.services.admission import AdmissionRefused
-from app.services.deploy import fetch_deployed_version
+from app.services.deploy import worker_image_version
 
 
 def landsat_parcels(db: Session) -> list[uuid.UUID]:
@@ -124,21 +127,21 @@ def _refuse(problem: str) -> NoReturn:
     sys.exit(1)
 
 
-def resolve_cutoff(api_url: str, sha_prefix: str) -> datetime:
-    """Build time of the running deploy, once it is confirmed to be ``sha_prefix``.
+def resolve_cutoff(sha_prefix: str) -> datetime:
+    """Build time of this worker image, once it is confirmed to be ``sha_prefix``.
 
     Refuses rather than guessing: a mismatched SHA means the operator is
     naming a deploy that is not the one running, and skipping parcels on
     that basis would silently drop them from the sweep.
     """
     try:
-        version = fetch_deployed_version(api_url)
+        version = worker_image_version()
     except RuntimeError as exc:
-        _refuse(f"could not read the deployed version: {exc}")
+        _refuse(f"could not read the worker's version: {exc}. Or use --since <ISO timestamp>.")
 
     if not version.sha.lower().startswith(sha_prefix.lower()):
         _refuse(
-            f"prod is running {version.sha}, not {sha_prefix}. "
+            f"this worker image is {version.sha}, not {sha_prefix}. "
             "--skip-swept-since names the deploy whose sweep is being resumed; "
             "use --since <ISO timestamp> to skip against a deploy that is no "
             "longer running."
@@ -146,7 +149,7 @@ def resolve_cutoff(api_url: str, sha_prefix: str) -> datetime:
 
     if version.built is None:
         _refuse(
-            f"prod reports {version.sha} but no usable build time, so there is "
+            f"this worker image is {version.sha} but has no usable build time, so there is "
             "no cutoff to skip against. Use --since <ISO timestamp>."
         )
 
@@ -177,17 +180,12 @@ def main() -> None:
         help="Total time to spend waiting for admission slots before giving "
         "up and reporting the parcels not reached (default: 60)",
     )
-    parser.add_argument(
-        "--api-url",
-        default=get_settings().api_internal_url,
-        help="Base URL of the running API to read /api/v1/health from",
-    )
     skip = parser.add_mutually_exclusive_group()
     skip.add_argument(
         "--skip-swept-since",
         metavar="SHA",
         help="Skip parcels whose latest complete request postdates the build "
-        "time of the deploy reporting this SHA (must be the running deploy)",
+        "time of this worker image, which must be this SHA (worker machines only)",
     )
     skip.add_argument(
         "--since",
@@ -210,7 +208,7 @@ def main() -> None:
 
     if args.skip_swept_since or args.since:
         if args.skip_swept_since:
-            cutoff = resolve_cutoff(args.api_url, args.skip_swept_since)
+            cutoff = resolve_cutoff(args.skip_swept_since)
             print(f"Skipping parcels swept since {cutoff.isoformat()} (build time).")
         else:
             cutoff = _parse_since(args.since)
