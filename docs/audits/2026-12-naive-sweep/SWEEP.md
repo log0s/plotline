@@ -460,6 +460,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 - **Refutation tried:** concurrent API boots are safe (advisory lock in `backend/alembic/env.py:179-188`); the revision chain is linear.
 - **Fix:** make `deploy-worker` depend on `deploy-api` and add a workflow `concurrency` group.
 
+**Resolved (overlapping runs only):** `6b99e55`, 2026-12-25 — committed, **not pushed**. The overlap happened that day and stopped the production worker for 32 minutes (STATUS.md OD-1). The rest of this finding stays accepted under M10.
+
 ### NV-39 · MEDIUM · CONFIRMED · deploy config — `docker-compose.prod.yml` is invalid and over-exposed
 
 - **Wrong:** the override mounts a named volume `featured_previews` that no file declares (the base declares only `postgres_data`), so Compose rejects the merged file and `make prod` fails. The override's `volumes: []` and missing `ports` do not remove the base file's bind mounts and published ports, because Compose merges lists.

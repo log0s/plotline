@@ -1293,6 +1293,7 @@ production API, Planetary Computer and the Census geocoder. **Deployed
     `/static/featured/hudson-yards.jpg` 200 `image/jpeg`. No traceback or
     5xx in the API's recent logs. #11 auto-close: **pending**, same window
     as #17/#25–#28 (check by 2026-12-12 18:30Z).
+    *Later (2026-12-25): **falsified**, see the PR auto-close note below.*
 - **PREDICTION (push of `c013408`):** `test`, `deploy-api`, `deploy-worker`
   run and pass; Titiler and `test-frontend` skip. The new image's
   `uv export` carries anyio 4.14.2, certifi 2026.10.18, mako 1.4.2,
@@ -1316,6 +1317,15 @@ production API, Planetary Computer and the Census geocoder. **Deployed
   no Dependabot run has started since the push. Within the one-day
   window. Check by 2026-12-12 18:30Z; if they're still open then, the
   prediction is falsified and closing them is Ryan's.
+  *Later (2026-12-25): **falsified.** #11, #17 and #25–#27 were still open
+  13 days on, although `main` had their versions. #28 was merged by hand
+  (`852ad57`, only the lockfile `revision` 3 → 5). The rest were closed by
+  hand on Ryan's go-ahead at 04:38–04:39Z, along with the npm PRs below.
+  Don't count on Dependabot closing a PR whose bump landed separately.*
+- **New alert, open, no action available (#123, GHSA-rr9w-vmjp-9cg9,
+  medium, 2026-12-22):** Pillow `<= 13.0.0`, `ImageMath` integer divide or
+  modulo can crash the process. No patched version exists. Not reachable:
+  nothing in `backend/` uses `ImageMath`. Revisit when a fix ships.
 
 ### Frontend dependency advisories + renderer test (2026-12-11)
 
@@ -1381,6 +1391,8 @@ maplibre 4/5 and vite 5/6.
   - Dependabot PRs: **pending.** All of #12–#16, #18–#21, #23 and #24 are
     still open about 10 minutes after the push. The prediction allows a
     day.
+    *Later (2026-12-25): **falsified.** All 11 were still open 13 days on,
+    and were closed by hand on Ryan's go-ahead.*
   - Production smoke (GET-only): **confirmed.** On
     `/explore/<hudson-yards>`: 0 page errors, 96 tiles OK / 0 bad, a
     Landsat switch (+30 tiles), and Compare with 2 maps. The 6 console
@@ -1453,6 +1465,8 @@ worker v89, Titiler v13). Suspend is live on both apps.*
   Its deploy command has no `--ha=false`, on purpose. Fly's docs say flyctl
   v0.5.15 and later no longer creates standbys, so once CI's pin passes that
   version, a destroyed standby will not come back on deploy.
+  *Later (2026-12-25): the machine was replaced, and the standby had to be
+  pointed at the new one by hand. flyctl 0.5.31 can't do that. See OD-1.*
 - **Accepted: every API or Titiler deploy is now a short outage.** There is
   no second machine to serve while the only one restarts. The site no longer
   needs to be always on, which is the assumption this accept rests on.
@@ -1633,6 +1647,52 @@ date, 2026-12-12.*
 | NEW-2 | **Accepted.** | A search refused with 403 is recorded `failed` and retried later. Promote it if production shows any that persist. |
 | NEW-3 | **Deferred.** Trigger: a row-cap warning after batch 2. | A capped county answer is only logged, and the task still says `complete`. |
 | NEW-4 | **Deferred.** Trigger: `rows_matched` above the stored count. | A property row with no id is dropped silently (`timeline.py:1452`). |
+
+## Overlapping deploys: worker outage (2026-12-25)
+
+**Production had no running worker from 04:09:40Z to 04:41:32Z, about 32
+minutes.** No work was lost: no timeline request was created in that time,
+none was in flight, and the queue was empty (read-only check, 04:42Z). Found
+by reading `fly status` after a red run, not by an alert.
+
+Three pushes to `main` inside a minute started three `Deploy` runs at once:
+
+| Run | Commit | Worker release | Result |
+|---|---|---|---|
+| `51721817222` | `aca8e44` | v93 | Passed. Updated `e2862966b306d8` and started it. |
+| `51721897644` | `80430f0` (#29) | v94 | **Failed:** `machine not found` for `e2862966b306d8`. |
+| `51721931667` | `852ad57` (#28) | v95 | **Passed.** Replaced `e2862966b306d8` with `857274c1e0ee68`, which it created stopped and accepted as "in a good state". |
+
+Why v95 created it stopped is inferred, not traced: it most likely copied the
+state it saw while v93 was still replacing the machine.
+
+**Recovery, by Ryan:** `fly machine start 857274c1e0ee68`. The standby
+`e7845415f57728` still watched the deleted machine, so there was no failover
+until about 05:02Z. flyctl 0.5.31 ignores `--standby-for`. CI's pinned 0.4.123
+still accepts it: `machine update e7845415f57728 --standby-for 857274c1e0ee68`.
+Checked after: worker started and answering a Celery ping, standby stopped and
+watching `857274c1e0ee68`, both on `852ad57`.
+
+These pushes also deployed queue batch 1 (`d883ed5`, `6aebcde`), which the
+next section still calls not deployed. Its predictions are not scored here.
+The worker boot to score them against is 04:41:23Z on `857274c1e0ee68`.
+
+| # | Status | Where it stands |
+|---|---|---|
+| OD-1 | **Resolved:** `6b99e55`, 2026-12-25. **Committed, not pushed, so not in effect.** | **Deploy runs could overlap.** NV-38 had named the missing `concurrency` group; the reconcile accepted that row for its migration window, and this half went with it. `deploy.yml` now has one workflow-level group and never cancels a run in progress. GitHub cancels older *waiting* runs, which is safe only while `changes` diffs against the deployed SHA; the comment at the site says so. **Accepted cost:** `test` and `changes` have no `timeout-minutes`, so a hung one now blocks later deploys until someone cancels it. It shows as a waiting run. |
+| OD-2 | **New, open. Not fixed.** | **`deploy-worker` passes without checking that a worker is running.** The v95 run was green while production had no worker. `deploy-api` got this check in SL-1; the worker has none. OD-1 removes the known cause, not the blind spot. SL-5 is what a visitor would see: a 202 for work nothing is doing. Likely fix: after the deploy, fail unless one non-standby machine is `started` on the pushed SHA. Related: Z7 and NV-37. |
+
+- **PREDICTION (CI, push of `6b99e55` and the docs commits):** production is on
+  `852ad57`, and the diff touches `backend/tests/`, so this is a full backend
+  deploy. `test` (802 passed: 801 + 1 new), `deploy-api` and `deploy-worker`
+  pass; `deploy-titiler` and `test-frontend` skip. The worker keeps both
+  machine ids: `857274c1e0ee68` started, `e7845415f57728` stopped and still
+  watching it.
+  *Falsified by:* any other test count, unless more commits are in the push; a
+  new worker machine id; no started worker; a changed `standbys` value.
+- **PREDICTION (OD-1, the next two pushes close together):** the second run
+  waits, with no job started, until the first one finishes. *Falsified by:*
+  two `Deploy` runs `in_progress` at once. *Not exercised* until it happens.
 
 ## Dispatch after sleep: queue batch 1 (2026-12-24)
 
