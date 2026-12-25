@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -12,7 +13,12 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models.parcels import TimelineRequest
-from app.services.admission import AdmissionRefused, ensure_admission, inflight_depth
+from app.services.admission import (
+    STALE_INFLIGHT,
+    AdmissionRefused,
+    ensure_admission,
+    inflight_depth,
+)
 
 
 def _settings(**overrides: object) -> Settings:
@@ -36,11 +42,14 @@ def _insert_parcel(db: Session, parcel_id: uuid.UUID) -> None:
     db.commit()
 
 
-def _fill_queue(db: Session, n: int, status: str = "queued") -> None:
+def _fill_queue(
+    db: Session, n: int, status: str = "queued", *, age: timedelta | None = None
+) -> None:
+    stamp = {} if age is None else {"updated_at": datetime.now(tz=UTC) - age}
     for _ in range(n):
         pid = uuid.uuid4()
         _insert_parcel(db, pid)
-        db.add(TimelineRequest(id=uuid.uuid4(), parcel_id=pid, status=status))
+        db.add(TimelineRequest(id=uuid.uuid4(), parcel_id=pid, status=status, **stamp))
     db.commit()
 
 
@@ -65,6 +74,70 @@ def test_complete_and_failed_requests_do_not_count(db: Session) -> None:
     _fill_queue(db, 5, status="complete")
     _fill_queue(db, 5, status="failed")
     ensure_admission(db, settings, what="parcel")
+
+
+# ── Stranded work (NV-13) ─────────────────────────────────────────────────────
+#
+# Ages sit one minute either side of the limit and are compared in Python by
+# admission.is_stale, so these do not pass or fail on how SQLite orders text.
+
+_JUST_FRESH = STALE_INFLIGHT - timedelta(minutes=1)
+_JUST_STALE = STALE_INFLIGHT + timedelta(minutes=1)
+
+
+def test_a_stranded_request_does_not_count_against_the_cap(db: Session) -> None:
+    settings = _settings(max_inflight_timeline_requests=2)
+    _fill_queue(db, 2, age=_JUST_STALE)
+    _fill_queue(db, 1, status="processing", age=_JUST_STALE)
+
+    assert inflight_depth(db) == 0
+    ensure_admission(db, settings, what="parcel")
+
+
+def test_a_request_just_short_of_stale_still_counts(db: Session) -> None:
+    settings = _settings(max_inflight_timeline_requests=2)
+    _fill_queue(db, 1, age=_JUST_FRESH)
+    _fill_queue(db, 1, status="processing", age=_JUST_FRESH)
+
+    assert inflight_depth(db) == 2
+    with pytest.raises(AdmissionRefused):
+        ensure_admission(db, settings, what="parcel")
+
+
+def test_the_janitor_fails_exactly_the_requests_the_cap_stopped_counting(db: Session) -> None:
+    from app.services.imagery import sweep_stranded_work
+
+    _fill_queue(db, 2, age=_JUST_FRESH)
+    _fill_queue(db, 3, age=_JUST_STALE)
+    assert inflight_depth(db) == 2
+
+    requests_failed, _ = sweep_stranded_work(db)
+
+    assert requests_failed == 3
+    assert inflight_depth(db) == 2
+
+
+def test_the_wait_and_the_gate_agree_about_stranded_requests(db: Session) -> None:
+    from app.services.admission import wait_for_admission_slot
+
+    settings = _settings(max_inflight_timeline_requests=2)
+    naps: list[float] = []
+
+    def wait() -> bool:
+        return wait_for_admission_slot(
+            db, settings, deadline=0.0, sleeper=naps.append, clock=lambda: 0.0
+        )
+
+    _fill_queue(db, 2, age=_JUST_STALE)
+    _fill_queue(db, 1, age=_JUST_FRESH)
+    assert wait() is True
+    ensure_admission(db, settings, what="parcel")
+
+    _fill_queue(db, 1, age=_JUST_FRESH)
+    assert wait() is False
+    with pytest.raises(AdmissionRefused):
+        ensure_admission(db, settings, what="parcel")
+    assert naps == []
 
 
 # ── Kill switch ───────────────────────────────────────────────────────────────

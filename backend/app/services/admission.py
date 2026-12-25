@@ -3,12 +3,13 @@
 Why queue depth, not a creation rate, and why the database, not Redis:
 a flood looks to the single worker like a backlog it cannot drain —
 every search behind it waits, legitimate or not. Depth measures exactly
-that, self-corrects as the worker drains (or stops admitting when the
-worker is down), and lives in the database the request row is written to,
-so it keeps working when Redis — the broker, the cache and the limiter —
-is the thing under strain. A fixed per-window counter in Redis would
-either starve a legitimate burst or admit a backlog the worker cannot
-clear, and would fail with the component it exists to protect.
+that, self-corrects as the worker drains (or, with the worker down, admits
+no more than the cap per ``STALE_INFLIGHT``), and lives in the database the
+request row is written to, so it keeps working when Redis — the broker, the
+cache and the limiter — is the thing under strain. A fixed per-window
+counter in Redis would either starve a legitimate burst or admit a backlog
+the worker cannot clear, and would fail with the component it exists to
+protect.
 
 Existing parcels are never affected: a dedup hit in ``get_or_create_parcel``
 returns before the gate, and ``get_or_create_timeline_request`` reuses a
@@ -20,8 +21,9 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -41,14 +43,48 @@ class AdmissionRefused(Exception):
         self.depth = depth
 
 
+# Longer than the task's 35-minute hard time limit — an in-flight request
+# that hasn't been touched for this long was lost (worker killed before
+# acking, broker outage at dispatch, ...). It may be taken over, the janitor
+# fails it, and it no longer counts against the cap.
+STALE_INFLIGHT = timedelta(minutes=45)
+
+
+def as_utc(value: datetime) -> datetime:
+    """Attach UTC to a naive timestamp (SQLite hands back naive datetimes)."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def is_stale(updated_at: datetime | None) -> bool:
+    """Whether an in-flight row was last touched too long ago to be running."""
+    if updated_at is None:
+        return False
+    return datetime.now(tz=UTC) - as_utc(updated_at) > STALE_INFLIGHT
+
+
 def inflight_depth(db: Session) -> int:
-    return int(
+    """Requests that may still be running: in flight and not stale.
+
+    Stranded rows are left out because nothing here may depend on the
+    janitor, which runs only when a worker boots. Counting them let lost
+    work refuse new searches until then, and a worker that is woken by a
+    dispatch could never be woken to clear them (NV-13).
+
+    The cost, accepted: with the worker down this no longer stops at the cap
+    for good. It admits up to the cap again every ``STALE_INFLIGHT``.
+
+    Age is read in Python, with the predicate the janitor and the stale
+    takeover use, so the three cannot disagree. The rows are few: at most
+    the cap plus whatever is stranded.
+    """
+    touched = (
         db.execute(
-            select(func.count())
-            .select_from(TimelineRequest)
-            .where(TimelineRequest.status.in_(_INFLIGHT_STATUSES))
-        ).scalar_one()
+            select(TimelineRequest.updated_at).where(TimelineRequest.status.in_(_INFLIGHT_STATUSES))
+        )
+        .scalars()
+        .all()
     )
+    return sum(1 for updated_at in touched if not is_stale(updated_at))
 
 
 def effective_cap(settings: Settings, origin: str) -> int:

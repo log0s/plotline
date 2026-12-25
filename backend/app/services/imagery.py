@@ -29,9 +29,12 @@ from app.config import get_settings
 from app.models.parcels import Parcel, TimelineRequest, TimelineRequestTask
 from app.redact import redact
 from app.services.admission import (
+    STALE_INFLIGHT,
     WAIT_POLL_SECONDS,
     AdmissionRefused,
+    as_utc,
     ensure_admission,
+    is_stale,
     wait_for_admission_slot,
 )
 
@@ -133,11 +136,6 @@ _INFLIGHT_STATUSES = ("queued", "processing")
 # error — so it is reusable exactly where 'complete' is.
 _REUSABLE_STATUSES = (*_INFLIGHT_STATUSES, "complete", "partial")
 
-# Longer than the task's 35-minute hard time limit — an in-flight request
-# that hasn't been touched for this long was lost (worker killed before
-# acking, broker outage at dispatch, ...) and may be taken over.
-_STALE_INFLIGHT = timedelta(minutes=45)
-
 # The declared scope of a run that is meant to cover everything. The worker
 # still intersects this with what the parcel is eligible for; see
 # TimelineRequest.FULL_SCOPE.
@@ -227,18 +225,8 @@ def _find_inflight_request(db: Session, parcel_id: uuid.UUID) -> TimelineRequest
     )
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Attach UTC to a naive timestamp (SQLite hands back naive datetimes)."""
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
 def _is_stale_inflight(request: TimelineRequest) -> bool:
-    if request.status not in _INFLIGHT_STATUSES:
-        return False
-    updated = request.updated_at
-    if updated is None:
-        return False
-    return datetime.now(tz=UTC) - _as_utc(updated) > _STALE_INFLIGHT
+    return request.status in _INFLIGHT_STATUSES and is_stale(request.updated_at)
 
 
 def _create_queued_request(
@@ -813,7 +801,7 @@ def _outside_cooldown(
         if last is None:
             ready.append(source)
             continue
-        age = now - _as_utc(last)
+        age = now - as_utc(last)
         if age >= cooldown:
             ready.append(source)
         else:
@@ -846,7 +834,7 @@ _STRANDED_ERROR = "Stranded: worker died mid-task (janitor)"
 
 
 def _age_minutes(since: datetime) -> float:
-    return round((datetime.now(tz=UTC) - _as_utc(since)).total_seconds() / 60, 1)
+    return round((datetime.now(tz=UTC) - as_utc(since)).total_seconds() / 60, 1)
 
 
 def _fail_open_tasks(db: Session, request: TimelineRequest) -> int:
@@ -876,7 +864,7 @@ def sweep_stranded_work(db: Session) -> tuple[int, int]:
     found in production:
 
       1. The request itself is still in flight. Anything untouched for longer
-         than the task's hard time limit plus margin (``_STALE_INFLIGHT``, 45
+         than the task's hard time limit plus margin (``STALE_INFLIGHT``, 45
          minutes against a 35-minute limit) was lost.
       2. The request is already terminal — the *next* caller's stale-takeover
          failed it, or the soft-limit handler failed the request but not its
@@ -940,7 +928,7 @@ def sweep_stranded_work(db: Session) -> tuple[int, int]:
     for task, request in orphans:
         # Same guard as above: a request that finished seconds ago may still
         # have a row mid-write.
-        if datetime.now(tz=UTC) - _as_utc(request.updated_at) <= _STALE_INFLIGHT:
+        if datetime.now(tz=UTC) - as_utc(request.updated_at) <= STALE_INFLIGHT:
             continue
         task.status = "failed"
         task.completed_at = datetime.now(tz=UTC)
