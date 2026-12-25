@@ -346,6 +346,49 @@ print(s.execute(text('''<SQL> ''')).fetchall())\""
 If the Upstash console shows commands per day, note one no-run day before the
 push and one after, for prediction 3.
 
+### Added 2026-12-24, before the push: what prediction 2 does not show
+
+Added at Ryan's request. Nothing above is changed.
+
+**The caveat.** Steps 4 to 9 pass whether or not PB-1 ever happened in
+production. After the fix nothing holds a connection, so search A does
+nothing. Without a before-run, a pass means no hang was observed on the new
+code. It does not mean PB-1 was fixed in production.
+
+**After the fix, skip step 4.** Search one new address after at least 60
+minutes asleep, then steps 7 to 9.
+
+**Optional before-run, on the deployed SHA** (`039550b` by SL-8's row; confirm
+with `fly image show`). If it is not run, PB-1 scores as not exercised in
+production.
+
+1. Run the stranded-request query first and note it for prediction 4.
+2. Search a new address A. Check the API logged `Timeline task dispatched`.
+3. Wait until the API has been suspended for at least 60 minutes. There must
+   be no deploy in between. When it wakes, the log must show a resume, with
+   no boot or migration lines.
+4. Search a second new address B.
+
+| Where | If PB-1 is real | If it is not |
+|---|---|---|
+| API log, B's `request_id` | `Created new timeline request`, then no `Timeline task dispatched` for at least 60 s | The two lines under 5 s apart |
+| Browser | The search fails at 30 s | The page opens |
+| `SELECT id, status, created_at, updated_at FROM timeline_requests ORDER BY created_at DESC LIMIT 2` | B is `queued`, `updated_at` equals `created_at` | B is `processing`, then `complete` or `partial` |
+| Worker log | No `received` line for B | A `received` line within seconds |
+
+- **What happens later (inferred, not timed).** The dispatch ends after about
+  15 minutes of awake time, when the kernel gives up on the socket. Celery
+  then retries on a new connection and the run starts late. Locally, with the
+  silent socket ended after 8 s, the job was sent at 8.02 s. If the API
+  suspends first, B stays `queued`.
+- **Falsified by** the right-hand column. Then PB-1 does not happen in
+  production as simulated, and the fix is hardening, not a repair.
+  `Failed to dispatch timeline task` is a deviation: an error, not a hang.
+- **It changes prediction 4.** If B is left `queued`, the pre-push count is 1
+  once B is 45 minutes old, and the deploy's worker boot logs
+  `Janitor swept stranded work` with 1.
+- It creates two real parcels, and the after-run one more.
+
 ## Not verified
 
 - **Upstash itself.** TLS was checked against a local endpoint with a

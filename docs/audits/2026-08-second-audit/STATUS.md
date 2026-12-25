@@ -1667,6 +1667,48 @@ Stranded-request query, read-only, for the checks below:
   `/api/v1/health` reports Redis connected; B still `queued` after 60 s with
   the worker up. A gap of 1 to 5 s is a deviation, most likely a slow TLS
   handshake, and worth one more run.
+  *Added 2026-12-24, before the push, at Ryan's request. The prediction's
+  text above is unchanged.*
+  - **Caveat.** As written, this prediction passes whether or not PB-1 ever
+    happened in production. After the fix nothing holds a connection, so
+    search A does nothing. Without the before-run below, a pass means **no
+    hang was observed on the new code**. It does not mean PB-1 was fixed in
+    production.
+  - **After the fix, search A can be skipped.** One new address after at
+    least 60 minutes asleep is the whole test.
+  - **PREDICTION (PB-1 before the fix, on the deployed SHA; optional):** the
+    deployed SHA is `039550b` by SL-8's row; confirm with `fly image show`.
+    Same sequence: A, at least 60 minutes asleep, B. A and B must be served
+    by one API process: A's `Timeline task dispatched` is in the log, and
+    the wake before B shows no boot or migration lines. If PB-1 is real:
+    - **API log:** B's `Created new timeline request`, then **no
+      `Timeline task dispatched` for that `request_id` for at least 60 s**.
+      The search fails in the browser at its 30 s limit. Other requests are
+      still answered.
+    - **Table:** B's request is `queued`, with `updated_at` equal to
+      `created_at`. The worker logs no `received` line for it.
+    - **Later (inferred, not timed):** the dispatch ends after about 15
+      minutes of awake time, when the kernel gives up on the socket (SL-7's
+      figure). Celery then retries on a new connection and the run starts
+      late. Checked locally: with the silent socket ended after 8 s, the job
+      was sent at 8.02 s. If the API suspends first, B stays `queued`.
+    - **Why it is likely:** SL-2's reproduction. After a long sleep the
+      same server went silent on a client that did have a timeout
+      (`Timeout reading from …upstash.io`).
+    - *Falsified by:* B's `Timeline task dispatched` within 5 s of its
+      `Created new timeline request`. Then PB-1 does not happen in production
+      as simulated, most likely because the client sees the closed
+      connection at once, and the fix is hardening, not a repair.
+      `Failed to dispatch timeline task` in place of silence is a deviation:
+      an error, not a hang.
+    - *Not exercised* if it is not run, or if a deploy or cold start came
+      between A and B.
+    - **Effect on the stranded-request prediction:** B can be left `queued`.
+      Take that prediction's pre-push count after B is 45 minutes old and
+      expect **1**, not 0, unless the run started late. The deploy's worker
+      boot then logs `Janitor swept stranded work` with 1.
+    - Each search creates a real parcel: two for this run, one more after
+      the fix.
 - **PREDICTION (worker, first 10 idle minutes after the deploy):** after
   `ready`, the worker logs nothing: no line with `Connection to broker lost`,
   `Timeout`, `Cannot connect`, `reconnect` or a traceback. Its Redis
