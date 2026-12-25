@@ -266,6 +266,9 @@ fail a stale holder in the lost-race path and insert once more. I did not make
 it, because this batch lands alone and its predictions should score one change
 per concern. **Decision for you:** fix DS-1 next, or leave it for SL-9's batch.
 
+**Resolved:** `b39ca74`, 2026-12-24, on branch `ds-1-stale-holder` — not on
+main, **not deployed**. Report: `../2026-12-stale-holder/REPORT.md`.
+
 ## Predictions, as written into STATUS.md
 
 Stranded-request query:
