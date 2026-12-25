@@ -1679,8 +1679,8 @@ The worker boot to score them against is 04:41:23Z on `857274c1e0ee68`.
 
 | # | Status | Where it stands |
 |---|---|---|
-| OD-1 | **Resolved:** `6b99e55`, 2026-12-25. **Committed, not pushed, so not in effect.** | **Deploy runs could overlap.** NV-38 had named the missing `concurrency` group; the reconcile accepted that row for its migration window, and this half went with it. `deploy.yml` now has one workflow-level group and never cancels a run in progress. GitHub cancels older *waiting* runs, which is safe only while `changes` diffs against the deployed SHA; the comment at the site says so. **Accepted cost:** `test` and `changes` have no `timeout-minutes`, so a hung one now blocks later deploys until someone cancels it. It shows as a waiting run. |
-| OD-2 | **New, open. Not fixed.** | **`deploy-worker` passes without checking that a worker is running.** The v95 run was green while production had no worker. `deploy-api` got this check in SL-1; the worker has none. OD-1 removes the known cause, not the blind spot. SL-5 is what a visitor would see: a 202 for work nothing is doing. Likely fix: after the deploy, fail unless one non-standby machine is `started` on the pushed SHA. Related: Z7 and NV-37. |
+| OD-1 | **Resolved:** `6b99e55`, 2026-12-25. *Later (2026-12-25): pushed at `d80822c` and in effect. No two runs have competed since, so it is not exercised yet.* | **Deploy runs could overlap.** NV-38 had named the missing `concurrency` group; the reconcile accepted that row for its migration window, and this half went with it. `deploy.yml` now has one workflow-level group and never cancels a run in progress. GitHub cancels older *waiting* runs, which is safe only while `changes` diffs against the deployed SHA; the comment at the site says so. **Accepted cost:** `test` and `changes` have no `timeout-minutes`, so a hung one now blocks later deploys until someone cancels it. It shows as a waiting run. |
+| OD-2 | **Resolved:** `2e7c284`, 2026-12-25. **Committed, not pushed, so not in effect.** After the deploy, the job waits up to a minute for a started, non-standby machine on the pushed SHA, and fails without one. It assumes an always-on worker, so SL-9 would have to wake it first; the comment at the site says so. The step was run against six fake `flyctl` answers: it passes a healthy worker, and fails this outage, an old SHA, a standby running alone, missing labels and a `flyctl` error. *Original row follows.* | **`deploy-worker` passes without checking that a worker is running.** The v95 run was green while production had no worker. `deploy-api` got this check in SL-1; the worker has none. OD-1 removes the known cause, not the blind spot. SL-5 is what a visitor would see: a 202 for work nothing is doing. Likely fix: after the deploy, fail unless one non-standby machine is `started` on the pushed SHA. Related: Z7 and NV-37. |
 
 - **PREDICTION (CI, push of `6b99e55` and the docs commits):** production is on
   `852ad57`, and the diff touches `backend/tests/`, so this is a full backend
@@ -1690,9 +1690,25 @@ The worker boot to score them against is 04:41:23Z on `857274c1e0ee68`.
   watching it.
   *Falsified by:* any other test count, unless more commits are in the push; a
   new worker machine id; no started worker; a changed `standbys` value.
+- **OBSERVED (run `51733225798`, push of `d80822c`): confirmed.** `test` (802
+  passed), `deploy-api` and `deploy-worker` passed; `deploy-titiler` and
+  `test-frontend` skipped. `/health` reports `d80822c`. The worker (v96) kept
+  both machine ids: `857274c1e0ee68` is started on `d80822c` and answers a
+  Celery ping, and `e7845415f57728` is stopped and still watches it. The
+  worker booted at 05:40:02Z, so score batch 1 against that boot, not the
+  04:41:23Z one.
 - **PREDICTION (OD-1, the next two pushes close together):** the second run
   waits, with no job started, until the first one finishes. *Falsified by:*
   two `Deploy` runs `in_progress` at once. *Not exercised* until it happens.
+- **PREDICTION (OD-2, push of `2e7c284`):** a full backend deploy, because the
+  diff touches `backend/tests/`. `test` passes 803 (802 + 1 new), and
+  `deploy-worker` logs `running <pushed SHA>: 857274c1e0ee68`, most likely on
+  the first attempt. **Not verified before the push:** that CI's app-scoped
+  token may run `flyctl status`. The query itself was run with flyctl 0.4.123
+  under Ryan's login.
+  *Falsified by:* `no started worker` on all 12 attempts. If `fly status` then
+  shows a started worker on that SHA, the check is wrong and the deploy is
+  fine.
 
 ## Dispatch after sleep: queue batch 1 (2026-12-24)
 
