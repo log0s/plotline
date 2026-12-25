@@ -42,7 +42,6 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      backend: ${{ steps.resolve.outputs.backend }}
       api: ${{ steps.resolve.outputs.api }}
       worker: ${{ steps.resolve.outputs.worker }}
       titiler: ${{ steps.resolve.outputs.titiler }}
@@ -123,10 +122,6 @@ jobs:
           # scripts/ is copied into the image by Dockerfile.fly, so a
           # scripts-only change must rebuild or it never reaches prod.
           filters: |
-            backend:
-              - 'backend/**'
-              - 'scripts/**'
-              - 'Dockerfile.fly'
             api:
               - 'backend/**'
               - 'scripts/**'
@@ -146,11 +141,10 @@ jobs:
         id: resolve
         run: |
           if [ "${{ github.event_name }}" = "push" ] && [ -z "${{ steps.base.outputs.sha }}" ]; then
-            for k in backend api worker titiler frontend; do
+            for k in api worker titiler frontend; do
               echo "$k=true" >> "$GITHUB_OUTPUT"
             done
           else
-            echo "backend=${{ steps.filter.outputs.backend }}" >> "$GITHUB_OUTPUT"
             echo "api=${{ steps.filter.outputs.api }}" >> "$GITHUB_OUTPUT"
             echo "worker=${{ steps.filter.outputs.worker }}" >> "$GITHUB_OUTPUT"
             echo "titiler=${{ steps.filter.outputs.titiler }}" >> "$GITHUB_OUTPUT"
@@ -159,7 +153,11 @@ jobs:
 
   test:
     needs: changes
-    if: needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
+    # Runs whenever a backend deploy can. Both deploy jobs need this one and
+    # use no status function, so GitHub skips them unless it succeeds, and a
+    # skipped test job skips them too. A fly.toml-only push used to do
+    # exactly that, and the run was green (NV-36).
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.worker == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # The suite builds its own schema as hand-written DDL against in-memory
     # SQLite, so until this service existed nothing in CI ever executed a

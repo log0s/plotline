@@ -141,6 +141,69 @@ def test_deploy_runs_never_overlap() -> None:
     assert "${{" not in settings["group"], "a per-run group lets runs overlap"
 
 
+_STATUS_FUNCTION = re.compile(r"\b(always|cancelled|failure|success)\(")
+_OUTPUT_IS_TRUE = re.compile(r"needs\.changes\.outputs\.\w+ == 'true'")
+
+
+def _job_headers(text: str) -> dict[str, str]:
+    return dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)*?)    steps:\n", text, re.M))
+
+
+def _job_header(text: str, job: str) -> str:
+    return _job_headers(text)[job]
+
+
+def _job_if(text: str, job: str) -> str:
+    m = re.search(r"^    if: (.+)$", _job_header(text, job), re.M)
+    assert m, f"{job} has no if:"
+    return m.group(1)
+
+
+def _job_needs(text: str, job: str) -> list[str]:
+    m = re.search(r"^    needs: (.+)$", _job_header(text, job), re.M)
+    return [n.strip() for n in m.group(1).strip("[]").split(",")] if m else []
+
+
+def _path_filters(text: str) -> dict[str, list[str]]:
+    block = re.search(r"^          filters: \|\n((?:            .*\n)+)", text, re.M)
+    assert block, "no paths-filter filters block"
+    filters: dict[str, list[str]] = {}
+    name = ""
+    for line in block.group(1).splitlines():
+        if m := re.match(r"^            ([\w-]+):$", line):
+            name = m.group(1)
+            filters[name] = []
+        elif m := re.match(r"^              - '(.+)'$", line):
+            filters[name].append(m.group(1))
+    return filters
+
+
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_test_job_runs_whenever_a_deploy_that_needs_it_can() -> None:
+    """NV-36: a fly.toml-only push skipped `test`, which skipped the deploy, green.
+
+    A job that needs a skipped job is skipped too unless its `if` calls a
+    status function, and calling one would also let a failed test through."""
+    text = _DEPLOY.read_text()
+    test_if = _job_if(text, "test")
+    assert "&&" not in test_if
+    gated = {job for job in _job_headers(text) if "test" in _job_needs(text, job)}
+    assert gated == {"deploy-api", "deploy-worker"}
+    for job in gated:
+        condition = _job_if(text, job)
+        assert not _STATUS_FUNCTION.search(condition), job
+        outputs = _OUTPUT_IS_TRUE.findall(condition)
+        assert outputs, job
+        for clause in outputs:
+            assert clause in test_if.split(" || "), f"{job} can run while test is skipped"
+        if "workflow_dispatch" in condition:
+            assert "github.event_name == 'workflow_dispatch'" in test_if.split(" || "), job
+
+    filters = _path_filters(text)
+    assert "fly.toml" in filters["api"]
+    assert "fly.worker.toml" in filters["worker"]
+
+
 _DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
 _FROM = re.compile(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
 _COPY_FROM = re.compile(r"^COPY\s+--from=(\S+)", re.M | re.I)
