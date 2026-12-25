@@ -385,6 +385,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 **NV-13. Stranded work blocks new searches.** The janitor runs only when the worker boots (`celery_app.py:116`), and the limit of 30 counts stranded rows of any age. Thirty of them would refuse every new address. PB-1 below creates them.
 - **This also corrects the backlog review's accept for SL-5.** It says the janitor makes a lost message visible "after 45 minutes". It does so only at the next worker boot, or when someone revisits that parcel.
 
+**Resolved (the cap):** `6aebcde`, 2026-12-24 — committed, **not deployed**. The janitor is unchanged: STATUS.md DS-1 and DS-2.
+
 **NV-17. Search words break on some streets. Confirmed with a correction.** Real output: `500 E ST SW` becomes `500, ST`. `10 WEST ST` becomes `10, ST`. `1200 COURT PL` becomes `1200, CT`. `100 AVENUE OF THE AMERICAS` becomes `100, AVE`. The sweep's "Park Ave" example is wrong: `245 PARK AVE` gives `PARK`. Washington's lettered streets are the common case.
 
 **NV-20. Price change across different homes.** The summary compares the first and last sale whatever the unit. The featured Navy Yard address shows **"-39% since first recorded sale"** over 16 sales of 16 different lots. The chart line joins them too.
@@ -465,6 +467,8 @@ I read the whole diff. Both changes do what they claim.
 - The gap is older than `e6f86fa`. It began when suspend was turned on (`bfef9df`).
 - **Before building:** the same setting reaches the worker's own waiting read. Confirm an idle local worker stays connected for 10 minutes.
 
+**Resolved:** `d883ed5`, 2026-12-24 — committed, **not deployed**. The timeout is set on the publisher's connection only, so it does not reach the worker. `../2026-12-dispatch-after-sleep/REPORT.md`.
+
 Three other points were considered and are not findings: idleness counts from the last time a client was handed out, replaced clients are left for the garbage collector, and a short lock is taken on the event loop.
 
 ## The merged fix queue
@@ -512,6 +516,8 @@ Three other points were considered and are not findings: idleness counts from th
 ## STATUS.md rows, ready to apply
 
 Not applied. Line numbers are at `0febb28`.
+
+*Later (2026-12-24): applied in `2de4058`. Do not apply again. What was placed by judgment is listed in `../2026-12-dispatch-after-sleep/REPORT.md`.*
 
 ### A. New section
 

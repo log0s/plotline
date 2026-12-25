@@ -252,6 +252,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 - **Refutation tried:** looked for a beat schedule or periodic task (none; the worker runs without beat) and for an age predicate in the admission count (none).
 - **Fix:** exclude in-flight rows older than the stale threshold from `inflight_depth`, and run the janitor on a schedule.
 
+**Resolved (first half):** `6aebcde`, 2026-12-24 — committed, **not deployed**. `inflight_depth` no longer counts stale rows. The janitor still runs only at worker boot (STATUS.md DS-2, deferred), and a stranded request still holds its parcel's slot (DS-1, open).
+
 ### NV-14 · MEDIUM · CONFIRMED · pipeline / cost — Fleet-wide ledger query on the request path
 
 - **Wrong:** `latest_outcomes` runs a three-table window query over every parcel's ledger and filters to the requested parcel in Python. It runs before the cooldown check.
