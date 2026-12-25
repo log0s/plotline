@@ -597,6 +597,12 @@ async def _proxy_landsat_tile(
     return await _fetch_titiler(titiler_url, params, snap.id)
 
 
+# No rate limit here or on the imagery list above: accepted by the owner
+# (STATUS.md SEC-6 and NV-06, 2026-12-24). No server code caches a tile, so
+# every request reaches Titiler. The accept assumes each app is one machine
+# that suspends when idle (fly.toml, fly.titiler.toml), which caps what a
+# script can cost. A second machine or an always-on one breaks that. Revisit
+# on Planetary Computer 429s or Titiler saturation in the logs.
 @router.get(
     "/imagery/{snapshot_id}/tiles/{z}/{x}/{y}",
     summary="Proxy a tile through Titiler with fresh signed URLs",
