@@ -115,6 +115,18 @@ def test_workflow_token_is_read_only() -> None:
         assert not re.search(r"^ +permissions:", text, re.M), path.name
 
 
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_deploy_runs_never_overlap() -> None:
+    """OD-1: two flyctl deploys at once left production with no running worker."""
+    text = _DEPLOY.read_text()
+    block = re.search(r"^concurrency:\n((?:  .*\n)+)", text, re.M)
+    assert block, "deploy.yml has no workflow-level concurrency group"
+    settings = dict(line.strip().split(": ", 1) for line in block.group(1).splitlines())
+    assert settings["cancel-in-progress"] == "false"
+    assert settings["group"]
+    assert "${{" not in settings["group"], "a per-run group lets runs overlap"
+
+
 _DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
 _FROM = re.compile(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
 _COPY_FROM = re.compile(r"^COPY\s+--from=(\S+)", re.M | re.I)

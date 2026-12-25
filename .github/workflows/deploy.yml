@@ -19,6 +19,17 @@ on:
 permissions:
   contents: read
 
+# One run at a time. Overlapping flyctl deploys corrupt each other: on
+# 2026-12-25 three runs raced, one replaced the worker mid-update with a
+# stopped machine, and production had no worker for 32 minutes behind a green
+# run (OD-1). Never cancel a run in progress: that would cut a deploy off
+# half way. GitHub keeps one run waiting and cancels older waiting ones,
+# which is safe only because `changes` diffs against the deployed SHA, so
+# the newest run covers the commits of the ones it replaced.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 # flyctl runs holding FLY_API_TOKEN, so the binary is pinned and checked
 # before it executes. superfly/flyctl-actions/setup-flyctl resolved `latest`
 # and verified no checksum (security audit SEC-19). Bump both together: the
