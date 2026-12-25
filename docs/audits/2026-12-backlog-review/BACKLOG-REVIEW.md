@@ -339,6 +339,8 @@ COMMIT;
 - Not in the record: the manual "Run workflow" button redeploys the API and worker, but **not Titiler** (`:295` has no manual condition). A stuck Titiler change can only be shipped by editing its file.
 - Fix: compare the worker against its own deployed commit (`fly image show`, with the worker token). Add the manual condition to Titiler. The worker half needs a Fly token in the `changes` job, which today holds none.
 
+**Resolved:** `de8dab8`, 2026-12-25 — committed, **not pushed**. Fixed another way: the base is the head of the previous run if it was a green push, with no Fly token in `changes`. `../2026-12-deploy-gaps/REPORT.md`.
+
 ## Where the verdict differs from the record
 
 ### The record has the detail wrong
