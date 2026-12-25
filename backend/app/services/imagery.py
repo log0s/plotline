@@ -229,6 +229,30 @@ def _is_stale_inflight(request: TimelineRequest) -> bool:
     return request.status in _INFLIGHT_STATUSES and is_stale(request.updated_at)
 
 
+def _insert_or_find_holder(
+    db: Session, parcel_id: uuid.UUID, declared: list[str], origin: str
+) -> tuple[TimelineRequest, bool]:
+    """Insert a queued request, or return the one holding the parcel's in-flight slot."""
+    request = TimelineRequest(
+        parcel_id=parcel_id,
+        status="queued",
+        sources=declared,
+        origin=origin,
+        deployed_sha=get_settings().git_sha,
+    )
+    db.add(request)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        holder = _find_inflight_request(db, parcel_id)
+        if holder is None:
+            raise
+        return holder, False
+    db.refresh(request)
+    return request, True
+
+
 def _create_queued_request(
     db: Session,
     parcel_id: uuid.UUID,
@@ -239,6 +263,10 @@ def _create_queued_request(
     """Insert a queued request; on losing the one-in-flight-per-parcel race,
     return the winning request instead. Returns (request, created).
 
+    A holder that is stranded is not a winner. It is failed and the insert is
+    tried once more, because nothing else frees the slot before the next
+    worker boot (DS-1). If another caller got there first, theirs is returned.
+
     ``sources`` is the declared scope — ``None`` means every source, which is
     what every user-originated run declares. ``origin`` says who asked and is
     what the admission reserve reads.
@@ -247,29 +275,20 @@ def _create_queued_request(
     queue is at its cap — every new pipeline run passes through here.
     """
     declared = normalize_sources(sources)
-    settings = get_settings()
-    ensure_admission(db, settings, what="timeline_request", origin=origin)
-    request = TimelineRequest(
-        parcel_id=parcel_id,
-        status="queued",
-        sources=declared,
-        origin=origin,
-        deployed_sha=settings.git_sha,
-    )
-    db.add(request)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        racing = _find_inflight_request(db, parcel_id)
-        if racing is not None:
-            logger.info(
-                "Lost request-creation race; reusing in-flight request",
-                extra={"parcel_id": str(parcel_id), "request_id": str(racing.id)},
-            )
-            return racing, False
-        raise
-    db.refresh(request)
+    ensure_admission(db, get_settings(), what="timeline_request", origin=origin)
+
+    request, created = _insert_or_find_holder(db, parcel_id, declared, origin)
+    if not created and _is_stale_inflight(request):
+        _fail_stranded_request(db, request)
+        request, created = _insert_or_find_holder(db, parcel_id, declared, origin)
+
+    if not created:
+        logger.info(
+            "Lost request-creation race; reusing in-flight request",
+            extra={"parcel_id": str(parcel_id), "request_id": str(request.id)},
+        )
+        return request, False
+
     logger.info(
         "Created new timeline request",
         extra={
@@ -342,14 +361,8 @@ def get_or_create_timeline_request(
     existing = _find_reusable_request(db, parcel_id)
 
     if existing is not None and _is_stale_inflight(existing):
-        logger.warning(
-            "Taking over stale in-flight timeline request",
-            extra={"parcel_id": str(parcel_id), "request_id": str(existing.id)},
-        )
-        update_timeline_request_status(
-            db, existing, "failed", error_message="Worker never completed the request"
-        )
-        # Anything else means the run finished after we read it: reuse that.
+        _fail_stranded_request(db, existing)
+        # Anything else means the run moved on after we read it: reuse that.
         if existing.status == "failed":
             existing = None
 
@@ -831,13 +844,16 @@ def _outside_cooldown(
 
 _TERMINAL_REQUEST_STATUSES = ("complete", "partial", "failed")
 _STRANDED_ERROR = "Stranded: worker died mid-task (janitor)"
+_TAKEOVER_ERROR = "Worker never completed the request"
 
 
 def _age_minutes(since: datetime) -> float:
     return round((datetime.now(tz=UTC) - as_utc(since)).total_seconds() / 60, 1)
 
 
-def _fail_open_tasks(db: Session, request: TimelineRequest) -> int:
+def _fail_open_tasks(
+    db: Session, request: TimelineRequest, error_message: str = _STRANDED_ERROR
+) -> int:
     """Mark a request's non-terminal task rows failed. Caller commits."""
     tasks = (
         db.execute(
@@ -851,8 +867,39 @@ def _fail_open_tasks(db: Session, request: TimelineRequest) -> int:
     for task in tasks:
         task.status = "failed"
         task.completed_at = datetime.now(tz=UTC)
-        task.error_message = _STRANDED_ERROR
+        task.error_message = error_message
     return len(tasks)
+
+
+def _fail_stranded_request(db: Session, request: TimelineRequest) -> bool:
+    """Fail a lost in-flight request and its task rows. True if this call did it.
+
+    For callers that need the parcel's in-flight slot now and cannot wait for
+    the janitor. Staleness is judged again on a copy read under the row lock:
+    the caller's copy can predate a worker that has just picked the request
+    up, and of two callers the second must find the first one's work done.
+    The status change goes through ``update_timeline_request_status``, so a
+    request that finished in the meantime stays finished.
+    """
+    db.refresh(request, attribute_names=["status", "updated_at"], with_for_update=True)
+    if not _is_stale_inflight(request):
+        db.commit()
+        return False
+
+    age_minutes = _age_minutes(request.updated_at)
+    tasks_failed = _fail_open_tasks(db, request, _TAKEOVER_ERROR)
+    if not update_timeline_request_status(db, request, "failed", error_message=_TAKEOVER_ERROR):
+        return False
+    logger.warning(
+        "Taking over stale in-flight timeline request",
+        extra={
+            "request_id": str(request.id),
+            "parcel_id": str(request.parcel_id),
+            "age_minutes": age_minutes,
+            "tasks_failed": tasks_failed,
+        },
+    )
+    return True
 
 
 def sweep_stranded_work(db: Session) -> tuple[int, int]:
@@ -867,8 +914,9 @@ def sweep_stranded_work(db: Session) -> tuple[int, int]:
          than the task's hard time limit plus margin (``STALE_INFLIGHT``, 45
          minutes against a 35-minute limit) was lost.
       2. The request is already terminal — the *next* caller's stale-takeover
-         failed it, or the soft-limit handler failed the request but not its
-         rows — while a task row underneath it is still queued/processing.
+         failed it (until DS-1, without its rows), or the soft-limit handler
+         failed the request but not its rows — while a task row underneath it
+         is still queued/processing.
          Those rows never expire on their own, and while they sit non-terminal
          backfill cannot see the source as failed.
 

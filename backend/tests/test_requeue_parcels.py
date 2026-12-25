@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 _HERE = Path(__file__).resolve()
@@ -301,3 +302,43 @@ def test_from_ledger_narrows_to_the_ids_given(
     )
 
     assert list(selected) == [wanted]
+
+
+def test_a_stranded_request_does_not_make_the_script_skip_its_parcel(
+    committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """DS-1, through the script itself. The parcel's last run died hours ago
+    and still held the in-flight slot, so the heal printed "request already
+    in flight" and moved on. All three requeue scripts enqueue through the
+    same call; this one stands for them.
+    """
+    from tests.test_imagery import _reload, _stranded_setup
+
+    with committing_db() as db:
+        stranded_id, parcel_id = _stranded_setup(
+            db, request_status="processing", task_status="processing", age_minutes=180
+        )
+        # The script looks its parcels up through the ORM, which binds a UUID
+        # to SQLite as bare hex. The helper's raw insert wrote it with dashes.
+        db.execute(
+            text("UPDATE parcels SET id = :hex WHERE id = :dashed"),
+            {"hex": parcel_id.hex, "dashed": str(parcel_id)},
+        )
+        db.commit()
+    dispatched: list[str] = []
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+    monkeypatch.setattr(
+        script.imagery_service,
+        "dispatch_timeline_task",
+        lambda db, request: dispatched.append(str(request.id)) or True,
+    )
+    monkeypatch.setattr(sys, "argv", ["requeue_parcels.py", "--skip-deploy-check", str(parcel_id)])
+
+    script.main()
+
+    out = capsys.readouterr().out
+    assert "already in flight" not in out
+    assert "queued 1 timeline request(s), skipped 0" in out
+    assert len(dispatched) == 1 and dispatched[0] != str(stranded_id)
+    with committing_db() as db:
+        assert _reload(db, stranded_id) == ("failed", "failed")

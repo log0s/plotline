@@ -1621,6 +1621,229 @@ def test_losing_the_race_to_a_scoped_request_reuses_it(
     assert request.id == inflight_id
 
 
+# ── A stranded request must not keep its parcel's in-flight slot (DS-1) ──────
+#
+# ``committing_db`` throughout: the takeover runs after the rollback that
+# follows the lost race, which the rollback-per-test fixture cannot stage.
+
+
+def _strand(
+    db: Session,
+    parcel_id: uuid.UUID,
+    sources: list[str],
+    *,
+    status: str = "queued",
+    age_hours: float = 24.0,
+) -> uuid.UUID:
+    """An in-flight request last touched ``age_hours`` ago, with one open task row."""
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+
+    stamp = datetime.now(UTC) - timedelta(hours=age_hours)
+    holder = TimelineRequest(
+        id=uuid.uuid4(),
+        parcel_id=parcel_id,
+        status=status,
+        sources=sources,
+        origin="backfill",
+        created_at=stamp,
+        updated_at=stamp,
+    )
+    db.add(holder)
+    db.add(
+        TimelineRequestTask(
+            id=uuid.uuid4(),
+            timeline_request_id=holder.id,
+            source=sources[0],
+            status=status,
+            items_found=0,
+        )
+    )
+    db.commit()
+    return holder.id
+
+
+def _inflight_ids(db: Session, parcel_id: uuid.UUID) -> list[uuid.UUID]:
+    from app.models.parcels import TimelineRequest
+
+    db.expire_all()
+    return [
+        r.id
+        for r in db.query(TimelineRequest).filter(TimelineRequest.parcel_id == parcel_id)
+        if r.status in ("queued", "processing")
+    ]
+
+
+def test_a_page_visit_replaces_a_stranded_scoped_request(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """The parcel's only request is a backfill that died. The stale takeover
+    in ``get_or_create_timeline_request`` cannot see it, because it looks for
+    full-scope requests, so the visitor was handed the dead one to poll."""
+    from app.services.imagery import FULL_SCOPE, get_or_create_timeline_request
+
+    parcel_id = uuid.uuid4()
+    with committing_db() as db:
+        _insert_parcel(db, parcel_id)
+        stranded_id = _strand(db, parcel_id, ["landsat"])
+
+    with committing_db() as db:
+        request, created = get_or_create_timeline_request(db, parcel_id)
+
+        assert created is True
+        assert request.id != stranded_id
+        assert request.sources == list(FULL_SCOPE)
+        assert _reload(db, stranded_id) == ("failed", "failed")
+        assert _inflight_ids(db, parcel_id) == [request.id]
+
+
+def test_a_requeue_script_replaces_a_stranded_request(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """``create_queued_request_waiting`` is how all three requeue scripts
+    enqueue. It reported a request that died hours ago as "already in
+    flight" and skipped the parcel."""
+    from app.services.imagery import FULL_SCOPE, create_queued_request_waiting
+
+    parcel_id = uuid.uuid4()
+    with committing_db() as db:
+        _insert_parcel(db, parcel_id)
+        stranded_id = _strand(db, parcel_id, list(FULL_SCOPE), status="processing")
+
+    with committing_db() as db:
+        request, created = create_queued_request_waiting(db, parcel_id, deadline=0.0)
+
+        assert created is True
+        assert request.origin == "heal"
+        assert _reload(db, stranded_id) == ("failed", "failed")
+        assert _inflight_ids(db, parcel_id) == [request.id]
+
+
+def test_a_backfill_replaces_a_stranded_scoped_request(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """A backfill that died used to suppress every later backfill for its
+    parcel as "another request is in flight"."""
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    with committing_db() as db:
+        parcel, complete, _ = _ledger_backfill_parcel(db)
+        stranded_id = _strand(db, parcel.id, ["landsat"])  # type: ignore[attr-defined]  # SimpleNamespace stands in for Parcel
+
+        new_req = maybe_refetch_for_backfill(db, parcel, complete)  # type: ignore[arg-type]  # as above
+
+        assert new_req is not None
+        assert new_req.sources == ["landsat"]
+        assert _reload(db, stranded_id) == ("failed", "failed")
+
+
+def test_a_page_visit_takeover_fails_the_task_rows_too(db: Session) -> None:
+    """The full-scope takeover already replaced the request. It left the
+    task rows in flight under a failed request, for the janitor to find."""
+    from app.services.imagery import get_or_create_timeline_request
+
+    stranded_id, parcel_id = _stranded_setup(
+        db, request_status="processing", task_status="processing", age_minutes=60
+    )
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert created is True
+    assert request.id != stranded_id
+    assert _reload(db, stranded_id) == ("failed", "failed")
+
+
+def test_a_live_holder_is_still_reused(committing_db: sessionmaker[Session]) -> None:
+    from app.services.imagery import _create_queued_request
+
+    parcel_id = uuid.uuid4()
+    with committing_db() as db:
+        _insert_parcel(db, parcel_id)
+        live_id = _strand(db, parcel_id, ["landsat"], age_hours=0.5)
+
+    with committing_db() as db:
+        request, created = _create_queued_request(db, parcel_id)
+
+        assert (request.id, created) == (live_id, False)
+        assert _reload(db, live_id) == ("queued", "queued")
+
+
+def test_of_two_visitors_only_one_takes_over(
+    committing_db: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The second visitor read the stranded holder before the first replaced
+    it. It must end up on the first visitor's request: not on the dead one,
+    not on a second new one, and without failing the new one."""
+    from app.services import imagery
+
+    parcel_id = uuid.uuid4()
+    with committing_db() as db:
+        _insert_parcel(db, parcel_id)
+        stranded_id = _strand(db, parcel_id, ["landsat"])
+
+    first: list[uuid.UUID] = []
+    find_holder = imagery._find_inflight_request
+
+    def find_then_lose_to_the_first_visitor(session: Session, pid: uuid.UUID) -> object:
+        holder = find_holder(session, pid)
+        if session is not second_visitor or first:
+            return holder
+        with committing_db() as other:
+            request, created = imagery.get_or_create_timeline_request(other, pid)
+            assert created is True
+            first.append(request.id)
+        return holder
+
+    with (
+        committing_db() as second_visitor,
+        patch.object(imagery, "_find_inflight_request", find_then_lose_to_the_first_visitor),
+        caplog.at_level(logging.WARNING, logger="app.services.imagery"),
+    ):
+        second, created = imagery.get_or_create_timeline_request(second_visitor, parcel_id)
+
+        assert (second.id, created) == (first[0], False)
+        assert _inflight_ids(second_visitor, parcel_id) == first
+        assert _reload(second_visitor, stranded_id) == ("failed", "failed")
+    assert caplog.text.count("Taking over stale in-flight timeline request") == 1
+
+
+def test_a_holder_the_worker_just_picked_up_is_not_taken_over(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """Staleness is judged on the row as it is under the lock, not on the
+    copy the caller read. A message that waited out a long outage can start
+    between the two."""
+    from app.models.parcels import TimelineRequest
+    from app.services import imagery
+
+    parcel_id = uuid.uuid4()
+    with committing_db() as db:
+        _insert_parcel(db, parcel_id)
+        holder_id = _strand(db, parcel_id, ["landsat"])
+
+    find_holder = imagery._find_inflight_request
+
+    started: list[bool] = []
+
+    def find_then_the_worker_starts(session: Session, pid: uuid.UUID) -> object:
+        holder = find_holder(session, pid)
+        if started:
+            return holder
+        with committing_db() as worker:
+            running = worker.get(TimelineRequest, holder_id)
+            assert running is not None
+            started.append(imagery.update_timeline_request_status(worker, running, "processing"))
+        return holder
+
+    with (
+        committing_db() as db,
+        patch.object(imagery, "_find_inflight_request", find_then_the_worker_starts),
+    ):
+        request, created = imagery._create_queued_request(db, parcel_id)
+
+        assert (request.id, created) == (holder_id, False)
+        assert _reload(db, holder_id) == ("processing", "queued")
+
+
 def test_create_queued_request_stamps_deployed_sha(db: Session) -> None:
     """Y7's write side: every request created through the service records
     the process's own build SHA — the same value /api/v1/health reports. A
