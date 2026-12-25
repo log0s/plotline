@@ -3,19 +3,20 @@ name: Deploy
 on:
   push:
     branches: [main]
-  # Escape hatch: path filters only see the commits in a single push, so a
-  # failed run followed by a push that touches no filtered path leaves main
-  # ahead of prod with CI green. Dispatch redeploys from the current main.
+  # Escape hatch: redeploys every app from the ref it is run on. The next
+  # push after any manual run also deploys everything (see `changes`).
   workflow_dispatch:
     inputs:
       force_deploy:
-        description: "Deploy API and worker regardless of changed paths"
+        description: "Deploy API, worker and Titiler regardless of changed paths"
         type: boolean
         default: true
 
 # GITHUB_TOKEN gets checkout's read and nothing else (security audit SEC-19).
 # Every step here either reads the repo or talks to Fly with its own token;
 # paths-filter diffs with git on push events, so it needs no API scope.
+# `changes` also reads this workflow's run list, which is public while the
+# repository is.
 permissions:
   contents: read
 
@@ -24,8 +25,9 @@ permissions:
 # stopped machine, and production had no worker for 32 minutes behind a green
 # run (OD-1). Never cancel a run in progress: that would cut a deploy off
 # half way. GitHub keeps one run waiting and cancels older waiting ones,
-# which is safe only because `changes` diffs against the deployed SHA, so
-# the newest run covers the commits of the ones it replaced.
+# which is safe only because a cancelled run is not a green one: the run
+# that replaced it finds it as its previous run and deploys everything
+# (`changes`, Z7).
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -49,71 +51,118 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # Full history: the deployed SHA below can be arbitrarily far
+          # Full history: the previous run's head can be arbitrarily far
           # behind HEAD (a queue outage can collapse many pushes), and a
           # shallow clone would make it unreachable for `git diff`/merge-base.
           fetch-depth: 0
-      # A push diffed against its own parent only sees that one push's
-      # commits. When a run never happens (queue outage, cancelled run) the
-      # next push's parent-diff still skips whatever the missed push touched.
-      # /api/v1/health reports the SHA actually running in prod, so diffing
-      # against that instead answers "does prod match main" rather than
-      # "did this push touch the backend."
-      - name: Determine diff base (deployed SHA, falling back to parent commit)
+      # The diff base is the head of the previous Deploy run, and only if
+      # that run was a green push. A green run leaves every app matching its
+      # head: each one was either deployed there or had no change since the
+      # run before. So the diff from that head is exactly what production is
+      # missing. Anything else (failed, cancelled, a manual run, unreadable)
+      # gives no base, and everything deploys (Z7).
+      #
+      # The base used to be the SHA the API's /health reported. That hid a
+      # worker or Titiler deploy that failed beside a good API deploy, and
+      # a base older than an app's real state hides a revert of that app's
+      # config. Do not bring it back as a fallback.
+      #
+      # Reading the run list needs no `actions: read` only while this
+      # repository is public: the token is tried first, then no token. If
+      # neither answers, everything deploys on every push, with the warning
+      # below.
+      - name: Determine diff base (head of the previous run, if a green push)
         id: base
         if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?per_page=30
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          set +e
-          deployed=$(curl -sf --max-time 10 https://log0s-plotline-api.fly.dev/api/v1/health | jq -r '.version.sha // empty')
-          curl_status=$?
-          set -e
+          runs=""
+          for auth in token anonymous; do
+            headers=(-H "Accept: application/vnd.github+json")
+            if [ "$auth" = token ]; then headers+=(-H "Authorization: Bearer $GH_TOKEN"); fi
+            if runs=$(curl -sf --max-time 20 "${headers[@]}" "$RUNS_URL") \
+               && jq -e '.workflow_runs | type == "array"' <<<"$runs" >/dev/null 2>&1; then
+              echo "run list read with: $auth"
+              break
+            fi
+            runs=""
+          done
 
           base=""
+          superseded=""
           reason=""
-          if [ "$curl_status" -ne 0 ] || [ -z "$deployed" ]; then
-            reason="health check unreachable or returned no sha"
-          elif ! git cat-file -e "${deployed}^{commit}" 2>/dev/null; then
-            reason="deployed sha $deployed not found in this clone's history"
-          elif ! git merge-base --is-ancestor "$deployed" "${{ github.sha }}"; then
-            reason="deployed sha $deployed is not an ancestor of HEAD (rollback?)"
+          if [ -z "$runs" ]; then
+            reason="could not read the Deploy run list"
           else
-            base="$deployed"
-          fi
-
-          # Fall back to the previous behaviour (parent commit) rather than
-          # silently treating the push as having no changes.
-          if [ -z "$base" ]; then
-            echo "::warning::${reason}; falling back to parent commit ${{ github.event.before }}"
-            fallback="${{ github.event.before }}"
-            if [ -n "$fallback" ] && [ "$fallback" != "0000000000000000000000000000000000000000" ] \
-               && git cat-file -e "${fallback}^{commit}" 2>/dev/null; then
-              base="$fallback"
+            # Run order in a concurrency group is not guaranteed. If a newer
+            # run has already run, deploying this commit would put older code
+            # over newer, so this run deploys nothing.
+            newer=$(jq -r --argjson me "$RUN_NUMBER" '
+              [.workflow_runs[]
+               | select(.run_number > $me and .status == "completed")
+               | select(.conclusion != "cancelled" and .conclusion != "skipped")
+               | .run_number] | max // empty' <<<"$runs")
+            prev=$(jq -c --argjson me "$RUN_NUMBER" '
+              [.workflow_runs[] | select(.run_number < $me)] | max_by(.run_number) // empty' <<<"$runs")
+            if [ -n "$newer" ]; then
+              superseded="true"
+              reason="run #$newer is newer and has already run; this run deploys nothing"
+            elif [ -z "$prev" ]; then
+              reason="no previous Deploy run found"
             else
-              echo "::warning::parent commit also unavailable; treating everything as changed"
+              number=$(jq -r '.run_number' <<<"$prev")
+              event=$(jq -r '.event' <<<"$prev")
+              state=$(jq -r 'if .status == "completed" then .conclusion else .status end' <<<"$prev")
+              sha=$(jq -r '.head_sha' <<<"$prev")
+              if [ "$state" != "success" ]; then
+                reason="previous run #$number ended $state"
+              elif [ "$event" != "push" ]; then
+                reason="previous run #$number was a manual run"
+              elif ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+                reason="head $sha of previous run #$number is not in this clone's history"
+              elif ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+                reason="head $sha of previous run #$number is not an ancestor of HEAD"
+              else
+                base="$sha"
+                echo "previous run #$number was a green push at $sha"
+              fi
             fi
           fi
+
+          if [ -n "$superseded" ]; then
+            echo "::warning::$reason"
+          elif [ -z "$base" ]; then
+            echo "::warning::$reason; treating everything as changed"
+          fi
           echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
 
       - name: Log diff base for this run
         if: github.event_name == 'push'
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          REASON: ${{ steps.base.outputs.reason }}
         run: |
           {
             echo "### Change detection"
-            echo "- base: \`${{ steps.base.outputs.sha || '(none — everything counts as changed)' }}\`"
-            echo "- head: \`${{ github.sha }}\`"
+            echo "- base: \`${BASE:-(none: $REASON)}\`"
+            echo "- head: \`$GITHUB_SHA\`"
             echo "- changed paths:"
             echo '```'
-            if [ -n "${{ steps.base.outputs.sha }}" ]; then
-              git diff --name-only "${{ steps.base.outputs.sha }}" "${{ github.sha }}"
+            if [ -n "$BASE" ]; then
+              git diff --name-only "$BASE" "$GITHUB_SHA"
             else
-              echo "(base unknown — all deploy/test jobs run)"
+              echo "(no diff taken)"
             fi
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Only meaningful for a push diff with a resolved base; on dispatch, or
-      # when no base could be resolved, it is skipped and `resolve` below
-      # marks every output true.
+      # Only meaningful for a push diff with a base; otherwise it is skipped
+      # and `resolve` below decides every output.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name == 'push' && steps.base.outputs.sha != ''
@@ -137,19 +186,37 @@ jobs:
             frontend:
               - 'frontend/**'
 
+      # The one place that decides "everything": a push with no base, or a
+      # manual run with force_deploy. The deploy jobs read only these
+      # outputs, so no app can be left out of either case.
       - name: Resolve outputs
         id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE_DEPLOY: ${{ inputs.force_deploy }}
+          BASE: ${{ steps.base.outputs.sha }}
+          SUPERSEDED: ${{ steps.base.outputs.superseded }}
+          FILTER_API: ${{ steps.filter.outputs.api }}
+          FILTER_WORKER: ${{ steps.filter.outputs.worker }}
+          FILTER_TITILER: ${{ steps.filter.outputs.titiler }}
+          FILTER_FRONTEND: ${{ steps.filter.outputs.frontend }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && [ -z "${{ steps.base.outputs.sha }}" ]; then
-            for k in api worker titiler frontend; do
-              echo "$k=true" >> "$GITHUB_OUTPUT"
-            done
-          else
-            echo "api=${{ steps.filter.outputs.api }}" >> "$GITHUB_OUTPUT"
-            echo "worker=${{ steps.filter.outputs.worker }}" >> "$GITHUB_OUTPUT"
-            echo "titiler=${{ steps.filter.outputs.titiler }}" >> "$GITHUB_OUTPUT"
-            echo "frontend=${{ steps.filter.outputs.frontend }}" >> "$GITHUB_OUTPUT"
+          everything=false
+          if [ "$EVENT" = "push" ] && [ -z "$BASE" ] && [ "$SUPERSEDED" != "true" ]; then
+            everything=true
           fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$FORCE_DEPLOY" = "true" ]; then
+            everything=true
+          fi
+          if [ "$everything" = true ]; then
+            FILTER_API=true FILTER_WORKER=true FILTER_TITILER=true FILTER_FRONTEND=true
+          fi
+          {
+            echo "api=$FILTER_API"
+            echo "worker=$FILTER_WORKER"
+            echo "titiler=$FILTER_TITILER"
+            echo "frontend=$FILTER_FRONTEND"
+          } | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: changes
@@ -233,7 +300,7 @@ jobs:
 
   deploy-api:
     needs: [changes, test]
-    if: needs.changes.outputs.api == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_deploy)
+    if: needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     # Without this, GitHub's 360-minute default applies: a wedged flyctl
     # holds the run for six hours instead of failing. Observed 2026-09-07,
@@ -279,7 +346,7 @@ jobs:
 
   deploy-worker:
     needs: [changes, test]
-    if: needs.changes.outputs.worker == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_deploy)
+    if: needs.changes.outputs.worker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

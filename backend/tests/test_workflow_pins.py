@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
+import textwrap
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -202,6 +208,298 @@ def test_test_job_runs_whenever_a_deploy_that_needs_it_can() -> None:
     filters = _path_filters(text)
     assert "fly.toml" in filters["api"]
     assert "fly.worker.toml" in filters["worker"]
+
+
+# ── Z7: what `changes` decides ───────────────────────────────────────────────
+#
+# The two steps below are run here as GitHub runs them (`bash -e`), with a
+# fake `curl` standing in for the run list and a real git history. Every
+# value reaches them through `env:`, which the wiring test pins.
+
+_OUTPUTS = ("api", "worker", "titiler", "frontend")
+
+
+def _changes_step(marker: str) -> str:
+    steps = [s for s in _steps_by_job(_DEPLOY.read_text())["changes"] if marker in s]
+    assert len(steps) == 1, marker
+    return steps[0]
+
+
+def _step_env(step: str) -> dict[str, str]:
+    block = re.search(r"^        env:\n((?:          .*\n)+)", step, re.M)
+    assert block, "step has no env block"
+    return dict(line.strip().split(": ", 1) for line in block.group(1).splitlines())
+
+
+def _run_step(step: str, cwd: Path, env: dict[str, str]) -> dict[str, str]:
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    assert "${{" not in script, "an inline expression cannot be run here"
+    assert set(env) >= set(_step_env(step)), "a value the step reads was not given"
+    output = cwd / "github_output"
+    output.write_text("")
+    subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=cwd,
+        env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), **env},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+@dataclass
+class _History:
+    repo: Path
+    older: str
+    previous: str
+    head: str
+    aside: str
+
+
+@pytest.fixture
+def history(tmp_path: Path) -> _History:
+    """older → previous → head on one line, and `aside` branching off `older`."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    def commit(message: str) -> str:
+        git("commit", "-q", "--allow-empty", "-m", message)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    older = commit("older")
+    git("checkout", "-q", "-b", "aside")
+    aside = commit("aside")
+    git("checkout", "-q", "main")
+    return _History(repo, older, commit("previous"), commit("head"), aside)
+
+
+def _a_run(number: int, conclusion: str | None = "success", **fields: Any) -> dict[str, Any]:
+    status = "completed" if conclusion else "in_progress"
+    return {
+        "run_number": number,
+        "status": status,
+        "conclusion": conclusion,
+        "event": "push",
+        **fields,
+    }
+
+
+_ME = 12
+
+
+def _base(
+    history: _History,
+    runs: list[dict[str, Any]] | None,
+    *,
+    token_works: bool = True,
+    anonymous_works: bool = True,
+) -> dict[str, str]:
+    """Run the diff-base step as run #12 at `head`; `runs=None` is an unreadable list."""
+    bin_dir = history.repo.parent / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    curl = bin_dir / "curl"
+    curl.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$*" >> "$CURL_LOG"\n'
+        'case "$*" in\n'
+        '  *Authorization*) [ "$CURL_TOKEN_WORKS" = 1 ] || exit 22 ;;\n'
+        '  *) [ "$CURL_ANONYMOUS_WORKS" = 1 ] || exit 22 ;;\n'
+        "esac\n"
+        'cat "$CURL_BODY"\n'
+    )
+    curl.chmod(0o755)
+    body = history.repo.parent / "runs.json"
+    listed = [_a_run(_ME, None, head_sha=history.head), *(runs or [])]
+    body.write_text(json.dumps({"workflow_runs": listed}) if runs is not None else "not json")
+    return _run_step(
+        _changes_step("id: base"),
+        history.repo,
+        {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GH_TOKEN": "t0ken",
+            "RUNS_URL": "https://api.invalid/runs?per_page=30",
+            "RUN_NUMBER": str(_ME),
+            "GITHUB_SHA": history.head,
+            "CURL_LOG": str(history.repo.parent / "curl.log"),
+            "CURL_BODY": str(body),
+            "CURL_TOKEN_WORKS": "1" if token_works else "0",
+            "CURL_ANONYMOUS_WORKS": "1" if anonymous_works else "0",
+        },
+    )
+
+
+def _resolve(tmp_path: Path, **given: str) -> dict[str, str]:
+    env = {
+        "EVENT": "push",
+        "FORCE_DEPLOY": "",
+        "BASE": "",
+        "SUPERSEDED": "",
+        "FILTER_API": "",
+        "FILTER_WORKER": "",
+        "FILTER_TITILER": "",
+        "FILTER_FRONTEND": "",
+        **given,
+    }
+    return _run_step(_changes_step("id: resolve"), tmp_path, env)
+
+
+_EVERYTHING = dict.fromkeys(_OUTPUTS, "true")
+
+needs_deploy_yml = pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+
+
+@needs_deploy_yml
+def test_base_is_the_head_of_the_previous_green_push(history: _History) -> None:
+    """Z7: the base is what the last run left production at, not what /health says."""
+    out = _base(history, [_a_run(11, head_sha=history.previous)])
+    assert out["sha"] == history.previous
+    assert out["superseded"] == ""
+
+
+@needs_deploy_yml
+@pytest.mark.parametrize(
+    "previous",
+    [
+        pytest.param({"conclusion": "failure"}, id="failed"),
+        pytest.param({"conclusion": "cancelled"}, id="cancelled"),
+        pytest.param({"conclusion": "timed_out"}, id="timed-out"),
+        pytest.param({"conclusion": None}, id="not-finished"),
+        pytest.param({"event": "workflow_dispatch"}, id="manual-run"),
+    ],
+)
+def test_no_base_unless_the_previous_run_was_a_green_push(
+    history: _History, previous: dict[str, Any]
+) -> None:
+    """Z7: a deploy that failed or was cancelled is retried by the next push."""
+    out = _base(history, [_a_run(11, **{"head_sha": history.previous, **previous})])
+    assert out["sha"] == ""
+    assert out["superseded"] == ""
+
+
+@needs_deploy_yml
+def test_an_older_green_run_does_not_stand_in_for_a_failed_one(history: _History) -> None:
+    runs = [
+        _a_run(11, "failure", head_sha=history.previous),
+        _a_run(10, head_sha=history.older),
+    ]
+    assert _base(history, runs)["sha"] == ""
+
+
+@needs_deploy_yml
+@pytest.mark.parametrize("which", ["aside", "unknown"])
+def test_no_base_when_the_previous_head_is_not_behind_this_one(
+    history: _History, which: str
+) -> None:
+    head_sha = history.aside if which == "aside" else "f" * 40
+    assert _base(history, [_a_run(11, head_sha=head_sha)])["sha"] == ""
+
+
+@needs_deploy_yml
+def test_no_base_when_the_run_list_cannot_be_read(history: _History) -> None:
+    green = [_a_run(11, head_sha=history.previous)]
+    assert _base(history, green, token_works=False, anonymous_works=False)["sha"] == ""
+    assert _base(history, None)["sha"] == ""
+    assert _base(history, [])["sha"] == ""
+
+
+@needs_deploy_yml
+def test_run_list_is_read_without_the_token_if_the_token_is_refused(history: _History) -> None:
+    """The token has no `actions: read`; the list is public while the repo is."""
+    out = _base(history, [_a_run(11, head_sha=history.previous)], token_works=False)
+    assert out["sha"] == history.previous
+    calls = (history.repo.parent / "curl.log").read_text().splitlines()
+    assert ["Authorization" in call for call in calls] == [True, False]
+
+
+@needs_deploy_yml
+def test_a_run_overtaken_by_a_newer_one_deploys_nothing(history: _History, tmp_path: Path) -> None:
+    """Run order in a concurrency group is not guaranteed; older must not land on newer."""
+    previous = _a_run(11, head_sha=history.previous)
+    out = _base(history, [_a_run(13, head_sha="e" * 40), previous])
+    assert out["superseded"] == "true"
+    resolved = _resolve(tmp_path, BASE=out["sha"], SUPERSEDED=out["superseded"])
+    assert "true" not in resolved.values()
+
+    for conclusion in ("cancelled", None):
+        out = _base(history, [_a_run(13, conclusion, head_sha="e" * 40), previous])
+        assert out == {"sha": history.previous, "superseded": "", "reason": ""}
+
+
+@needs_deploy_yml
+def test_a_cancelled_waiting_run_is_covered_by_the_run_that_replaced_it(
+    history: _History, tmp_path: Path
+) -> None:
+    """OD-1: run 11 waited, run 12 replaced it. 12 must deploy what 11 would have."""
+    runs = [
+        _a_run(11, "cancelled", head_sha=history.previous),
+        _a_run(10, head_sha=history.older),
+    ]
+    out = _base(history, runs)
+    assert out["sha"] == ""
+    assert _resolve(tmp_path, BASE=out["sha"], SUPERSEDED=out["superseded"]) == _EVERYTHING
+
+
+@needs_deploy_yml
+def test_a_push_with_a_base_deploys_what_the_diff_touched(tmp_path: Path) -> None:
+    resolved = _resolve(tmp_path, BASE="abc", FILTER_WORKER="true", FILTER_API="false")
+    assert resolved == {"api": "false", "worker": "true", "titiler": "", "frontend": ""}
+
+
+@needs_deploy_yml
+def test_a_manual_run_with_force_deploy_deploys_every_app(tmp_path: Path) -> None:
+    """Z7: the manual run redeployed the API and the worker but not Titiler."""
+    forced = _resolve(tmp_path, EVENT="workflow_dispatch", FORCE_DEPLOY="true")
+    assert forced == _EVERYTHING
+    unforced = _resolve(tmp_path, EVENT="workflow_dispatch", FORCE_DEPLOY="false")
+    assert "true" not in unforced.values()
+
+    text = _DEPLOY.read_text()
+    for app in ("api", "worker", "titiler"):
+        assert _job_if(text, f"deploy-{app}") == f"needs.changes.outputs.{app} == 'true'"
+
+
+@needs_deploy_yml
+def test_changes_steps_are_wired_to_what_the_tests_above_gave_them() -> None:
+    text = _DEPLOY.read_text()
+    base = _changes_step("id: base")
+    assert "        if: github.event_name == 'push'\n" in base
+    assert _step_env(base) == {
+        "GH_TOKEN": "${{ github.token }}",
+        "RUNS_URL": "${{ github.api_url }}/repos/${{ github.repository }}"
+        "/actions/workflows/deploy.yml/runs?per_page=30",
+        "RUN_NUMBER": "${{ github.run_number }}",
+    }
+
+    paths_filter = _changes_step("id: filter")
+    assert "if: github.event_name == 'push' && steps.base.outputs.sha != ''\n" in paths_filter
+    assert "          base: ${{ steps.base.outputs.sha }}\n" in paths_filter
+
+    assert _step_env(_changes_step("id: resolve")) == {
+        "EVENT": "${{ github.event_name }}",
+        "FORCE_DEPLOY": "${{ inputs.force_deploy }}",
+        "BASE": "${{ steps.base.outputs.sha }}",
+        "SUPERSEDED": "${{ steps.base.outputs.superseded }}",
+        **{f"FILTER_{k.upper()}": f"${{{{ steps.filter.outputs.{k} }}}}" for k in _OUTPUTS},
+    }
+    header = _job_header(text, "changes")
+    for key in _OUTPUTS:
+        assert f"      {key}: ${{{{ steps.resolve.outputs.{key} }}}}\n" in header
+
+    # The API's health is not a base: it says nothing about the other two apps.
+    assert "/api/v1/health" not in "".join(_steps_by_job(text)["changes"])
+    assert "github.event.before" not in text
 
 
 _DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
