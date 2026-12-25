@@ -21,6 +21,30 @@ M6, L2, L5 and all six L12 items were checked specifically against the commits
 most likely to have caught them — the Redis, reconciliation, and
 geocoder-guard work — and none had.
 
+**2026-12-24: the prediction rule is retired, by the owner.** *(2026-12-25 UTC,
+the date the newest sections below use.)* CLAUDE.md's rule 4 no longer asks
+for predictions. It now reads: a production data write (delete, update,
+requeue) runs its dry run first and proceeds only if the real count matches
+what the dry run printed. No predictions are written or scored for pushes or
+deploys.
+
+**Predictions still open in this file will not be scored.** None is deleted
+or edited; they stay as a record of what was expected. A verdict written
+before today stands. The open ones are:
+
+- Queue batch 1's four (CI; PB-1 after a long API sleep; the worker's first
+  10 idle minutes; stranded requests), in "Dispatch after sleep".
+- The PB-1 before-run on the deployed SHA, added beside the second of those.
+- DS-1's three (CI; the takeover in production; open task rows), in the same
+  section.
+- Older ones. This list comes from a text search of this file and may miss
+  some; a prediction not listed is retired all the same. OD-1's "next two
+  pushes close together". The SEC-2/SEC-6 block of 2026-08-22, whose four
+  `Observed:` lines are empty. G2 and G3, "unscored". The cold-start range
+  (12 to 20 s) and the January 2027 Fly invoice, in the Sleep section. The
+  Dependabot digest-refresh, due 2027-01-08; its cloud task is still
+  scheduled, and what it reports is a note, not a score.
+
 ## Summary
 
 | | Resolved | Partially resolved | Accepted | Open |

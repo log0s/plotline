@@ -65,10 +65,9 @@ A change is not complete until the record reflects it, in the same batch:
 3. **Discovering something new** — a defect, a rejected approach, a mechanism —
    → it enters STATUS.md even if unfixed. Especially if unfixed: undocumented
    knowledge of a live issue is how 131-day residents happen.
-4. **Predictions before actions.** Any heal, sweep, or migration gets its expected
-   outcome written into STATUS.md before the run, and the observed result lands
-   next to it with a verdict (confirmed / deviation / falsified). Never edit the
-   prediction to match the outcome.
+4. **Dry run before a production write.** A production data write (delete, update,
+   requeue) runs its dry run first and proceeds only if the real count matches what
+   the dry run printed. No predictions are written or scored for pushes or deploys.
 5. **Deploy-state honesty.** "Resolved" means the fix is in the code. If it's
    committed but not deployed, say so with the date — a mitigation that isn't
    running isn't mitigating.
