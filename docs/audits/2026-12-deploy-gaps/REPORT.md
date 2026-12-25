@@ -9,6 +9,20 @@ effect when the worker image is built from it.
 Ledger: `../2026-08-second-audit/STATUS.md`, rows Z7, NV-36, OD-1, OD-2 and the
 new section "Deploys that do not happen".
 
+*Later (2026-12-25): pushed and deployed by the owner. Everything below was
+written before the pushes and is left as it was.*
+
+| Run | Base | Changed paths | Ran and passed | Skipped | Production after |
+|---|---|---|---|---|---|
+| #161, `51866354998` | `c1666cf` (run #160) | 11: workflow, backend, scripts, docs | `changes`, `test` (834 passed), `deploy-api`, `deploy-worker` | `deploy-titiler`, `test-frontend` | API and both worker machines on `cb07704` |
+| #162, `51866804756` | `cb07704` (run #161) | `fly.toml`, `fly.worker.toml` | `changes`, `test` (834 passed), `deploy-api`, `deploy-worker` | `deploy-titiler`, `test-frontend` | API and both worker machines on `91058ad` |
+
+*Run #162 is NV-36's proof. Both runs logged `run list read with: token`, so
+item 1 of "Not verified" is settled and `actions: read` is not needed. Item 2
+is settled by run #162 for the skip; a failed test has still not been seen in
+a real run. Item 3 stands. The red-run path, the manual run and the script
+gate's refusals have run only in tests.*
+
 ## What is true now
 
 | # | Asked | State |

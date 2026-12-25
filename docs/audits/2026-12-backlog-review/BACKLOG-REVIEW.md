@@ -341,6 +341,8 @@ COMMIT;
 
 **Resolved:** `de8dab8`, 2026-12-25 — committed, **not pushed**. Fixed another way: the base is the head of the previous run if it was a green push, with no Fly token in `changes`. `../2026-12-deploy-gaps/REPORT.md`.
 
+*Later (2026-12-25):* pushed and deployed, runs #161 and #162.
+
 ## Where the verdict differs from the record
 
 ### The record has the detail wrong

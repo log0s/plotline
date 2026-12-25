@@ -440,6 +440,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 **Resolved:** `d6657b0`, 2026-12-25 — committed, **not pushed**. `test` runs on the `api` and `worker` filters and the `backend` filter is gone; neither fix sketched below was used. Not yet seen in a real run (STATUS.md NV-36).
 
+*Later (2026-12-25):* pushed and deployed. Run #162 (`51866804756`) changed only `fly.toml` and `fly.worker.toml`, ran `test`, and deployed the API and the worker.
+
 - **Wrong:** `deploy-api` and `deploy-worker` declare `needs: [changes, test]` with a plain `if:`. The `test` job runs only when the `backend` filter matches. The `api` and `worker` filters include `fly.toml` and `fly.worker.toml`; `backend` does not. Under GitHub's documented rule, a job that needs a skipped job is itself skipped unless its condition uses a status function.
 - **Trace:** push that changes only `fly.toml` (memory, concurrency, env) → `api=true`, `backend=false` → `test` skipped → `deploy-api` skipped → the run is green and production keeps the old configuration.
 - **Sites:** `.github/workflows/deploy.yml:115-128` (filters), `:225-227`, `:271-273`.
@@ -449,6 +451,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 ### NV-37 · MEDIUM · CONFIRMED · CI/CD — Diff base is the API's deployed SHA only
 
 **Resolved:** `de8dab8` (the diff base) and `1de7041` (`--require-sha`), 2026-12-25 — committed, **not pushed, not deployed**. The base is the head of the previous run if it was a green push, and everything deploys otherwise. `--require-sha` reads the worker image the script runs in. What neither covers: STATUS.md DG-1 and DG-6.
+
+*Later (2026-12-25):* pushed and deployed, runs #161 (`51866354998`) and #162 (`51866804756`). Both took their base from the previous run. The failed-deploy path has run only in tests.
 
 - **Wrong:** change detection diffs against the SHA reported by the API's `/health`. Worker and Titiler have no equivalent.
 - **Trace:** push touches `backend/**` → API deploy succeeds, worker deploy fails → next push diffs against the API's new SHA → no backend paths changed → worker is not redeployed and runs old code indefinitely. The operator scripts' `--require-sha` gate reads the same API endpoint, so it also passes while the worker is stale.
