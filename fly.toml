@@ -1,5 +1,7 @@
 app = "log0s-plotline-api"
    primary_region = "lax"
+   # A push that changes only this file deploys this app, after the backend
+   # tests pass (NV-36).
 
    [build]
      dockerfile = "Dockerfile.fly"
