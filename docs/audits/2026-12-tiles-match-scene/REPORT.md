@@ -27,6 +27,10 @@ the fix changes.*
 
 *The owner's calls, 2026-12-26: the hash key and "answered, not refused" stand. TM-1, TM-2 and TM-4 go to batch 8. TM-3 is accepted. TM-5 becomes a re-render step after the batch 5 and 6 requeue. TM-6 goes to batches 5 and 6 if their steps use that script. TM-7 goes to batch 7.*
 
+*Later (2026-12-26, batch 8): TM-1 and TM-4 are fixed in `d3831a8` and TM-2 in
+`963d7ac`, on branch `batch-8-explore-states`: not merged, not pushed, not
+deployed (STATUS.md TM-1, TM-2, TM-4).*
+
 *What follows is as first committed, except the notes marked "Later".*
 
 ## The short version

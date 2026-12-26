@@ -222,6 +222,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-10 · MEDIUM · CONFIRMED · imagery — Imagery list drops unsignable rows and returns 200
 
+**Later (2026-12-26), the page's half:** `be24e4c` — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. The API's half shipped in batch 7a (STATUS.md NV-10). The page now says how many images were withheld.
+
 - **Wrong:** `list_imagery` signs NAIP and Sentinel-2 URLs concurrently and omits any row whose signing failed. The response is a normal 200 with fewer snapshots.
 - **Trace:** SAS token endpoint returns 429 or times out → affected rows are dropped → the timeline renders fewer cards with no error; when all rows drop, the page shows "No historical imagery found". TanStack caches the short list for 5 minutes. The database session is also held across the `gather`, unlike the tile endpoints, which close it first.
 - **Sites:** `BE/api/v1/imagery.py:217-258`; test pinning it: `backend/tests/test_imagery.py:1219,1242`.
@@ -354,6 +356,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-26 · MEDIUM · CONFIRMED · frontend — Demographics and events fetched mid-run and not refetched on completion
 
+**Resolved:** `c0bd418`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first, both traces. The records wait for the run the page follows, the card click keeps history state, and records held from before a run are asked for again when it is delivered (STATUS.md NV-26).
+
 - **Wrong:** the demographics and events queries are enabled when the run is delivered **or** when `timelineRequestId == null && snapshots.length > 0`. The second branch is meant for "no run to wait on" but is also true whenever the id is simply not known yet. On completion the page refetches imagery only.
 - **Trace (confirmed, deep link):** open `/explore/{id}` in a new tab while a run is in flight → imagery already has snapshots → the trigger response has not arrived, so the id is null → the gate is open → events and demographics are fetched while those tasks are still running → cached with `staleTime` 5 minutes → the run completes → `ExplorePage` refetches imagery only → the mid-run answer (often "No census or property records found") stays until the cache goes stale.
 - **Trace (depends on a router premise):** `handleSnapshotSelect` calls `setSearchParams(…, { replace: true })` without `state`. If react-router then drops `location.state`, clicking any thumbnail during a run nulls the request id and opens the same gate.
@@ -363,6 +367,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-27 · MEDIUM · CONFIRMED · frontend — Compare state survives a parcel change
 
+**Resolved:** `c53bf91`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first. A parcel change resets the whole store, compare state included, before anything selects (STATUS.md NV-27).
+
 - **Wrong:** the parcel-change effect clears only `selectedSnapshot` and `selectedEvent`. `compareMode` and `compareSnapshots` live in the global store and are cleared only by `reset()`, which is called from the in-app back button and from `ParcelInfo` (not rendered in compare mode).
 - **Trace:** on parcel A enter Compare and pick two snapshots → browser Back → search parcel B → `ExplorePage` renders `<CompareView parcel={B}>` with A's two snapshots → B's map shows A's tile layers and A's date labels.
 - **Sites:** `FE/pages/ExplorePage.tsx:153-161`; `FE/store.ts:29-53`; `FE/components/CompareView.tsx:30-31`.
@@ -371,6 +377,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-28 · MEDIUM · SUSPECTED · frontend — "Refresh the page to try again" cannot retry
 
+**Resolved:** `e61d3e7`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. The suspicion was right: it reproduced. A run that is already failed when the page first sees it is dropped and a new one asked for (STATUS.md NV-28).
+
 - **Wrong:** the failed-run message tells the user to refresh. The failed request id lives in history state; if history state survives a reload (the normal browser behaviour react-router relies on), the reloaded page still has the failed id, and the trigger effect returns early when an id is present.
 - **Trace:** first run fails with no snapshots → message shown → reload → same id → `if (timelineRequestId) return;` → status poll returns `failed` again → same message, indefinitely. A new tab does work.
 - **Sites:** `FE/components/Timeline.tsx:504-513`; `FE/pages/ExplorePage.tsx:49-56`, `:77`.
@@ -378,6 +386,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 - **Fix:** when the navigation-state request is `failed`, fall through to the trigger.
 
 ### NV-29 · MEDIUM · CONFIRMED · frontend — Reset effect wipes the auto-selected snapshot on a cached mount
+
+**Resolved:** `c53bf91`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first. The reset effect is declared above the effects it used to undo (STATUS.md NV-29).
 
 - **Wrong:** effects run in declaration order. The auto-select and `?snap=` effects (lines 105–131) run before the "reset on parcel change" effect (153–161), which sets the selection back to null and clears the guards. The outlet is keyed by pathname, so this effect only ever runs at mount.
 - **Trace:** mount `ExplorePage` with imagery already in the query cache (A → B → browser Back within 5 minutes, or the same featured card twice) → snapshots exist on first render → auto-select picks one → reset nulls it → auto-select's dependencies do not change, so nothing is re-selected → bare basemap, `?snap=` ignored. The reset also clears `triggeredForRef`, so a second `POST /parcels/{id}/timeline` is sent.
@@ -395,6 +405,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-31 · MEDIUM · CONFIRMED · frontend — Failed and not-yet-asked fetches rendered as "no data"
 
+**Resolved:** `fa44e86` and `279eeb2`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. All four sites reproduced first, and two more of the same shape were found (a count of a list that never answered). The retries the fix adds are bounded; the page cannot read `Retry-After` in production (STATUS.md NV-31, ES-1).
+
 - **Wrong:** `isEmpty` is `!isProcessing && !isFailed && snapshots.length === 0`, with `snapshots` defaulting to `[]` on error. Similar defaults exist in three other places.
 - **Sites and effects:**
   1. `FE/components/Timeline.tsx:340`, `:496-502` — imagery GET fails → "No historical imagery found for this location. This can happen for very rural areas…".
@@ -406,6 +418,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-32 · MEDIUM · CONFIRMED · frontend — Arrow keys captured document-wide
 
+**Resolved:** `2bf4826`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first. Inputs, textareas and editable text keep their arrow keys; the map-focused case in the trace below is not changed (STATUS.md NV-32, ES-6).
+
 - **Wrong:** the timeline registers `keydown` on `document` and calls `preventDefault()` for ArrowLeft and ArrowRight without checking `e.target`.
 - **Trace:** on the Explore page, type in "Search another address…" and press ← → the caret does not move; the selected snapshot, the map layer and `?snap=` change. With the map focused, MapLibre's keyboard pan and the snapshot change both run.
 - **Sites:** `FE/components/Timeline.tsx:199-223`.
@@ -414,6 +428,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 
 ### NV-33 · MEDIUM · CONFIRMED · frontend — `partial` property task shown as a clean result
 
+**Resolved:** `fd1de6f`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first. A partial task is listed with the worker's message (STATUS.md M11).
+
 - **Wrong:** the worker marks the property task `partial` with a message when some county queries failed. `ParcelInfo` surfaces only `failed` and `skipped` tasks.
 - **Trace:** permits query fails, sales query succeeds → task `partial` → the page lists sales and no permits with no notice that the permit lookup failed.
 - **Sites:** `FE/components/ParcelInfo.tsx:20`, `:140-142`; backend message at `BE/tasks/timeline.py:1476-1487`.
@@ -421,6 +437,8 @@ Paths are relative to the export root. `BE` = `backend/app`, `FE` = `frontend/sr
 - **Fix:** include `partial` tasks in the notice list with their `error_message`.
 
 ### NV-34 · MEDIUM · CONFIRMED · frontend — Mobile chart hides the axis its second line uses
+
+**Resolved:** `8113022`, 2026-12-26 — committed on branch `batch-8-explore-states`, **not merged, not pushed, not deployed**. Reproduced first. The right-hand axis is drawn at every width; the indexed single axis was not taken (STATUS.md NV-34).
 
 - **Wrong:** the income and home-value chart plots home value on a right-hand axis and sets `hide={compact}` on that axis.
 - **Trace:** phone viewport → two lines, one visible axis in income dollars → the home-value line is read against the wrong scale.

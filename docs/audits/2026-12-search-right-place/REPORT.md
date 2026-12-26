@@ -217,6 +217,9 @@ rows have that shape. No production row does.
 *Later (2026-12-25): all four are answered. CA-5 is read and fixed. SP-1 is
 batch 8. SP-2 and SP-3 are the "stored addresses" batch.*
 
+*Later (2026-12-26, batch 8): SP-1 is fixed in `b71df79`, on branch `batch-8-explore-states`: not merged, not pushed, not deployed
+(STATUS.md SP-1).*
+
 ## Per item
 
 "Fix removed" means the named change was reverted in place, the tests were

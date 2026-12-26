@@ -10,6 +10,11 @@ changed, and 14 parcels requeued, 14 complete and 0 failed. Step 2 was run
 one parcel at a time, not as the single command written below. Record:
 `WRITES.md`. The owner's calls on RT-1 to RT-8 are in STATUS.md.*
 
+*Later (2026-12-26, batch 8): RT-1 is fixed in `715a5d9` (the API's field,
+`refresh_request_id`) and `6387005` (the page), and RT-5 in `6ed473f`,
+on branch `batch-8-explore-states`: not merged, not pushed, not deployed
+(STATUS.md RT-1, RT-5; `../2026-12-explore-states/REPORT.md`).*
+
 Items: NV-08, NV-09, NV-10, NV-11, NV-12, NV-14's filter, TM-7, L12-sub,
 NV-22, FV-6, NORM-40.
 
