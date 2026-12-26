@@ -284,6 +284,31 @@ def test_geocode_refuses_coordinates_the_backend_did_not_serve(client: TestClien
     create.assert_not_called()
 
 
+def test_geocode_outage_with_unserved_coordinates_is_an_outage(client: TestClient) -> None:
+    """The example chips send coordinates autocomplete never served. With the
+    geocoder down they were told to check the spelling (NV-23)."""
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            side_effect=GeocoderUnavailableError("Census Geocoder returned HTTP 503"),
+        ),
+        patch("app.api.v1.geocode._served_name_for", return_value=None),
+        patch("app.api.v1.geocode.geocoder_service.reverse_geocode", new_callable=AsyncMock) as rev,
+        patch("app.api.v1.geocode.parcels_service.get_or_create_parcel") as create,
+    ):
+        response = client.post(
+            "/api/v1/geocode",
+            json={"address": "1437 Bannock St, Denver, CO 80202", "lat": 39.7392, "lon": -104.9876},
+        )
+
+    assert response.status_code == 502
+    assert "unavailable" in response.json()["detail"]
+    assert "spelling" not in response.json()["detail"]
+    rev.assert_not_called()
+    create.assert_not_called()
+
+
 def test_geocode_refuses_coordinates_when_redis_is_down(client: TestClient) -> None:
     """The served-coordinate check fails closed; the forward path is untouched."""
     from redis.exceptions import RedisError

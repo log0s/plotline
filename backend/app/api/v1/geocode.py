@@ -220,9 +220,11 @@ async def geocode_address(
                         "Refusing coordinates this backend did not serve",
                         extra={"address": body.address, "lat": body.lat, "lon": body.lon},
                     )
-                    raise geocoder_service.AddressNotFoundError(
-                        "coordinates were not produced by autocomplete"
-                    ) from exc
+                    # The forward call's own answer stands. Turning it into
+                    # "not found" told a visitor to check the spelling while
+                    # the geocoder was down, and the landing page's example
+                    # chips always arrive here (NV-23).
+                    raise
                 logger.info(
                     "Forward geocode failed, falling back to reverse",
                     extra={"address": body.address, "reason": str(exc)},

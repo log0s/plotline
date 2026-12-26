@@ -70,9 +70,10 @@ export function SearchBar({ onSearch, isLoading, error }: SearchBarProps) {
     setValue(displayName);
     setShowSuggestions(false);
     clearSuggestions();
-    const typed = value.trim();
-    const address = /^\d+\s/.test(typed) ? typed : displayName;
-    onSearch(address, { lat, lon });
+    // The suggestion's own address, never the typed text: "1600 Pennsylvania
+    // Ave" typed and the NW suggestion picked was geocoded to the SE one, and
+    // typed fragments were stored as the address (NV-23).
+    onSearch(displayName, { lat, lon });
   };
 
   const handleSubmit = (e: FormEvent) => {

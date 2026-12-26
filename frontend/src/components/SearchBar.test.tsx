@@ -116,3 +116,43 @@ describe("SearchBar geocode race (L8 companion)", () => {
     },
   );
 });
+
+// NV-23(b). Picking a suggestion used to send the typed text whenever it began
+// with a number, so the Census geocoder was asked about a fragment and the
+// fragment was stored as the address.
+describe("SearchBar suggestion pick (NV-23)", () => {
+  it("sends the suggestion's address, not the typed text", async () => {
+    const suggestion = {
+      display_name:
+        "1600 Pennsylvania Avenue Northwest, Washington, District of Columbia 20500",
+      lat: 38.8977,
+      lon: -77.0365,
+      place_type: "house",
+      city: "Washington",
+      state: "District of Columbia",
+    };
+    vi.mocked(fetchAutocompleteSuggestions).mockResolvedValue([suggestion]);
+    vi.mocked(geocodeAddress).mockReturnValue(
+      deferred<GeocodeResponse>().promise,
+    );
+
+    const { input } = await renderLanding();
+    await actAsync(() => {
+      fireEvent.change(input, { target: { value: "1600 Penn" } });
+    });
+    const option = await screen.findByText(
+      "1600 Pennsylvania Avenue Northwest",
+    );
+    await actAsync(() => {
+      fireEvent.mouseDown(option);
+    });
+
+    expect(geocodeAddress).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(geocodeAddress).mock.calls[0][0]).toMatchObject({
+      address: suggestion.display_name,
+      lat: suggestion.lat,
+      lon: suggestion.lon,
+    });
+    expect(input.value).toBe(suggestion.display_name);
+  });
+});
