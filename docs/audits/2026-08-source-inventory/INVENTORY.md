@@ -274,6 +274,8 @@ pass, so it never signs from the worker. Full mechanism: [S0](#s0-planetary-comp
 | Tiles per year | ≤ 3, greedy to 95 % viewport coverage | `select_naip_items` `stac.py:730-863` |
 | Resolution recorded | 1.0 m | `timeline.py:61`, `stac.py:30` |
 
+*Later (2026-12-26): two rows above change with `6936caf` and `ade7431` (STATUS.md T4 and R1). Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed. The item cap is 200, paged at 100. Tiles per year are at most 4, chosen by the real uncovered area of the viewport, measured on each tile's footprint. `../2026-12-topo-and-aerial/REPORT.md`.*
+
 The `2010-01-01` floor is the PC collection's own declared temporal extent,
 not a truncation artefact; the reasoning and the corroborating measurement are
 cited at the site (`timeline.py:48-57`).
@@ -615,6 +617,8 @@ backoff, no error-type wrapping. Client: 30 s timeout, 10 conns / 5 keepalive,
 per event loop (`usgs_topo.py:42-52`), closed at `usgs_topo.py:55-59` (called
 from `timeline.py:901`).
 
+*Later (2026-12-26): since `3060886` (STATUS.md SA-13) the `GET` is made up to four times on a 500, 502, 503, 504, a read timeout or a connect error, and no attempt starts after 95 s. Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed.*
+
 **5. Caching.** **Nothing is cached.** Every timeline run issues a fresh TNM
 query. Selected sheets land in `imagery_snapshots`; tiles get the browser's
 `max-age=86400, immutable` (`api/imagery.py:431`); the snapshot row gets the 300 s
@@ -634,6 +638,8 @@ in-process LRU (`api/imagery.py:289-306`).
 | Footprint | `boundingBox` → WKT polygon | `usgs_topo.py:161-171` |
 | Render params | `bidx=[1,2,3]`, `rescale=0,255` | `api/imagery.py:313` |
 | Resolution recorded | `None` | `timeline.py:529` |
+
+*Later (2026-12-26): the Selection row changes with `190fb6e` (STATUS.md NV-05). A sheet is a candidate only if its `boundingBox` contains the parcel's point; the ranking among candidates is as above. A decade with no containing sheet has no card, and a stored card of a sheet the answer names is removed (`4bca9d1`), unless the answer was cut at the row cap (`1af8622`). A null `sourceId` is no id (`3800376`). Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed.*
 
 **7. Failure modes as implemented.**
 

@@ -334,6 +334,7 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 - Accept because no code path was found that logs any of them. The sweep's trace does not happen: the app never raises an error from a Titiler status, and the HTTP library's own request log is switched off (`logging_config.py:85`). The nested signature would be a short-lived read token for public imagery.
 
 **NV-62 part 1, against L6. UNVERIFIABLE-LOCALLY.** Not a regression for the case L6 fixed. A product with no `sourceId` key is still skipped. But if the key is present and null, `extract_source_id` returns the text `"None"`, which passes the guard. Whether USGS ever sends null is an upstream fact. None of the 153 local topo scenes has that id. The production check is listed below. The one-line fix can ride with NV-05.
+**Resolved:** `3800376`, 2026-12-26. Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed. *Later (2026-12-26): the production check was run at 08:25Z and reads 0, so a null `sourceId` has not been stored there.*
 
 **NV-48, against N5. CONFIRMED, ACCEPT. The ledger and the backlog review are right.** N5 closed five paths and they are closed. The sweep names two others:
 - `/stac` signs the item's band addresses without the host check (`imagery.py:820-829`). True. The item comes from an allowlisted host, so this needs Planetary Computer itself to be compromised.
@@ -373,6 +374,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 - Why nobody saw it: `2026-08-geometry-audit/FINDINGS.md:20` excluded topo as "not assessable", but `bbox` is filled on all 324.
 - The sweep's fix is only half. Filtering stops new wrong cards, but reconcile never deletes a period the run did not select. The topo path must also pass the rejected sheets as `suppressed`, as NAIP does. Then requeue topo.
 - Some decades will lose their card. That is correct, and the prediction should say so.
+
+**Resolved:** `190fb6e` (the selection) and `4bca9d1` (the stored cards), 2026-12-26, with `1af8622`. Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed. The requeue that applies it is the owner's and has not run. *Later (2026-12-26): replayed locally against that day's TNM answers, 68 of the 79 are replaced by a containing sheet of the same decade and 7 are removed. 4 stay, on the three parcels whose answer is cut at TNM's 100-product cap: a cut answer removes nothing (`1af8622`), because Hudson Yards' 1880s has a containing sheet past the cut. Ten local decades have no containing sheet. Production, read 2026-12-26T08:25Z before the fix: 203 of 1,090 cards, on 67 of 175 parcels. No prediction was written, by the owner's instruction. Report: `../2026-12-topo-and-aerial/REPORT.md`.*
 
 ### New findings rated MEDIUM: fixes
 
