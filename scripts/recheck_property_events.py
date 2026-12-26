@@ -100,7 +100,7 @@ def recheck(db: Session, parcel_id: str | None = None) -> list[ParcelVerdict]:
         matches = match_records(
             parcel_address,
             [address for _, _, address in rows],
-            implied_directions=adapter.implied_directions if adapter else frozenset(),
+            implied_directions=adapter.implied_directions if adapter else None,
         )
         verdict = ParcelVerdict(
             parcel_id=pid,

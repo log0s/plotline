@@ -364,7 +364,7 @@ def match_records(
     parcel_address: str,
     record_addresses: Sequence[str | None],
     *,
-    implied_directions: frozenset[str] = frozenset(),
+    implied_directions: frozenset[str] | None = None,
 ) -> RecordMatches:
     """Match a set of records to the parcel, never keeping two directions of one street.
 
@@ -379,9 +379,12 @@ def match_records(
        addresses (``implied_directions``), those are kept and every other
        extra direction is dropped. This also drops a wrong direction that
        arrives alone, as ``1500 S PEARL ST`` did for ``1500 PEARL ST``.
-    3. With no such knowledge, one extra direction in the whole set is kept:
-       the county writes a direction the Census dropped, and nothing
-       contradicts it.
+       An empty set says the Census leaves none off there, so no extra
+       direction is kept: ``245 PARK AVE`` is not ``245 PARK AVENUE SOUTH``
+       (CA-2).
+    3. With no such knowledge (``None``), one extra direction in the whole
+       set is kept: the county writes a direction the Census dropped, and
+       nothing contradicts it.
     4. With no such knowledge and two or more, none is kept. Nothing here
        can say which is the parcel's, and keeping both is what the rule
        forbids. They are reported in ``undecided``.
@@ -394,7 +397,7 @@ def match_records(
     ]
     seen = {extra for extra in extras if extra}
     undecided = frozenset[str]()
-    if implied_directions:
+    if implied_directions is not None:
         allowed = {extra for extra in seen if extra <= implied_directions}
     elif len(seen) <= 1:
         allowed = seen

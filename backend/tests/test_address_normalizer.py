@@ -446,10 +446,23 @@ def test_two_extra_directions_keep_neither_where_the_county_is_not_known() -> No
 def test_a_parcel_with_its_own_direction_needs_no_choice() -> None:
     records = ["4800 N TELLURIDE ST", "4800 TELLURIDE", "4800 S TELLURIDE ST"]
 
-    for implied in (_DENVER, frozenset[str]()):
+    for implied in (_DENVER, None, frozenset[str]()):
         result = match_records("4800 N TELLURIDE ST", records, implied_directions=implied)
         assert result.keep == [True, True, False]
         assert result.undecided == frozenset()
+
+
+def test_no_extra_direction_is_kept_where_the_census_drops_none() -> None:
+    """An empty set is a statement, not "unknown": one extra direction, which
+    is kept where nothing is known, is dropped here (CA-2)."""
+    records = ["245 PARK AVENUE", "245 PARK AVENUE SOUTH"]
+
+    unknown = match_records("245 PARK AVE", records)
+    drops_none = match_records("245 PARK AVE", records, implied_directions=frozenset())
+
+    assert unknown.keep == [True, True]
+    assert drops_none.keep == [True, False]
+    assert drops_none.undecided == frozenset()
 
 
 def test_a_record_with_no_address_is_kept() -> None:

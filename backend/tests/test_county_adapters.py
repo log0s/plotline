@@ -271,13 +271,61 @@ async def test_san_jose_permits_fans_out_across_resources() -> None:
 # ── Adapter registry sanity ───────────────────────────────────────────────────
 
 
-def test_only_denver_says_which_directions_the_census_drops() -> None:
-    """NV-02: the claim is evidence-bound, so adding a county here is a decision."""
+def test_which_counties_say_what_the_census_drops() -> None:
+    """NV-02, CA-2: each claim is evidence-bound, so adding a county here is
+    a decision. Denver's Census addresses lose N and E; New York County's
+    and DC's lose nothing; the rest are not known."""
     from app.services.county_adapters import COUNTY_ADAPTERS
 
     implied = {a.county_name: a.implied_directions for a in COUNTY_ADAPTERS.values()}
     assert implied.pop("Denver") == {"N", "E"}
-    assert set(implied.values()) == {frozenset()}
+    assert implied.pop("New York") == frozenset()
+    assert implied.pop("District of Columbia") == frozenset()
+    assert implied
+    assert set(implied.values()) == {None}
+
+
+def test_new_york_does_not_keep_a_direction_the_parcel_lacks() -> None:
+    """CA-2: Park Avenue South is another street. Delete-the-fix: remove
+    ``implied_directions`` from ``NewYorkCountyAdapter``."""
+    from app.services.address_normalizer import match_records
+
+    result = match_records(
+        "245 PARK AVE, NEW YORK, NY, 10167",
+        ["245 PARK AVENUE", "245 PARK AVENUE SOUTH", "245 PARK AVE 12A"],
+        implied_directions=NewYorkCountyAdapter().implied_directions,
+    )
+
+    assert result.keep == [True, False, True]
+    assert result.undecided == frozenset()
+
+
+def test_new_york_still_matches_its_own_direction() -> None:
+    from app.services.address_normalizer import match_records
+
+    result = match_records(
+        "500 W 33RD ST, NEW YORK, NY, 10001",
+        ["500 WEST 33 STREET", "500 W 33RD ST", "500 EAST 33 STREET"],
+        implied_directions=NewYorkCountyAdapter().implied_directions,
+    )
+
+    assert result.keep == [True, True, False]
+
+
+def test_dc_does_not_keep_a_quadrant_the_parcel_lacks() -> None:
+    """CA-2. Delete-the-fix: remove ``implied_directions`` from ``DCAdapter``."""
+    from app.services.address_normalizer import match_records
+
+    implied = DCAdapter().implied_directions
+    lacks = match_records("1300 4TH ST", ["1300 4TH ST SE"], implied_directions=implied)
+    has = match_records(
+        "1300 4TH ST SE, WASHINGTON, DC, 20003",
+        ["1300 4TH ST SE", "1300 4TH ST SE RU-1", "1300 4TH ST NW"],
+        implied_directions=implied,
+    )
+
+    assert lacks.keep == [False]
+    assert has.keep == [True, True, False]
 
 
 def test_adapter_registry_strips_county_suffix_and_lowercases() -> None:

@@ -188,10 +188,12 @@ class CountyAdapter(ABC):
         return True
 
     # Directions this county writes on an address and the Census leaves off.
-    # Empty means "not known", and ``match_records`` then keeps one extra
-    # direction and none of two. Fill it only with evidence of both halves:
-    # that the Census drops these, and that it keeps the opposite ones.
-    implied_directions: frozenset[str] = frozenset()
+    # ``None`` means "not known", and ``match_records`` then keeps one extra
+    # direction and none of two. A set is a statement and needs evidence:
+    # that the Census drops these, and that it keeps the others. The empty
+    # set states that the Census drops none here, so a record with a
+    # direction the parcel's address lacks is another street.
+    implied_directions: frozenset[str] | None = None
 
     @abstractmethod
     async def fetch_sales(
@@ -497,6 +499,21 @@ class DCAdapter(CountyAdapter):
         (2, "2020"),
     ]
 
+    # The Census keeps the quadrant on a DC address, and the quadrant is
+    # what tells 1300 4th St SE from 1300 4th St NW. So a record with a
+    # quadrant the parcel's address lacks is not kept (CA-2).
+    #
+    # ASSUMPTION, read from the Census geocoder on 2026-12-26: it answered
+    # "4321 12th Pl NE" with "4321 12TH PL NE, WASHINGTON, DC, 20017".
+    # Stored Census answers hold the other three: "1600 PENNSYLVANIA AVE
+    # NW", "1300 4TH ST SE", "760 MAINE AVE SW". Asked for "1600
+    # Pennsylvania Ave" with no quadrant, it chose SE and did not leave it
+    # off. If the Census ever drops a quadrant here, that parcel's records
+    # are all rejected: the task shows it as rows returned and none
+    # matched. The same happens to a parcel whose address is text a
+    # visitor typed with no quadrant, such as production's "524 Whittier".
+    implied_directions = frozenset()
+
     @property
     def county_name(self) -> str:
         return "District of Columbia"
@@ -796,6 +813,18 @@ class NewYorkCountyAdapter(CountyAdapter):
     # backlog review saw 596 from one dataset. The cap has to clear that, or
     # the newest 200 rows of other streets crowd out the parcel's own.
     SALES_ROW_CAP = 1000
+
+    # The Census keeps the direction on a Manhattan address, where Park
+    # Avenue and Park Avenue South are two streets. So a record with a
+    # direction the parcel's address lacks is not kept: 245 PARK AVE used to
+    # keep 245 PARK AVENUE SOUTH (CA-2).
+    #
+    # ASSUMPTION, read from the Census geocoder on 2026-12-26: it answered
+    # "245 Park Ave S" with "245 PARK AVE S, NEW YORK, NY, 10003". Stored
+    # Census answers hold a W and an N: "500 W 33RD ST", "300 N END AVE".
+    # If the Census ever drops a direction here, that parcel's records are
+    # all rejected: the task shows it as rows returned and none matched.
+    implied_directions = frozenset()
 
     @property
     def county_name(self) -> str:

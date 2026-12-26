@@ -981,7 +981,7 @@ async def test_fetch_property_no_search_terms_marks_failed() -> None:
 
     mock_task_row = MagicMock()
     mock_adapter = MagicMock()
-    mock_adapter.implied_directions = frozenset()
+    mock_adapter.implied_directions = None
 
     mock_db = MagicMock()
     mock_db.__enter__ = MagicMock(return_value=mock_db)
@@ -1144,7 +1144,7 @@ async def test_fetch_property_filters_other_addresses() -> None:
     no_situs = make_event("ssl-3", "")
 
     mock_adapter = MagicMock()
-    mock_adapter.implied_directions = frozenset()
+    mock_adapter.implied_directions = None
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(
             events=[matching, wrong_number, no_situs],
@@ -1192,7 +1192,7 @@ async def test_fetch_property_all_queries_failed_marks_task_failed() -> None:
     from app.tasks.timeline import _fetch_property
 
     mock_adapter = MagicMock()
-    mock_adapter.implied_directions = frozenset()
+    mock_adapter.implied_directions = None
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(queries_attempted=1, queries_failed=1)
     )
@@ -1232,7 +1232,7 @@ async def test_fetch_property_zero_rows_marks_task_complete() -> None:
     from app.tasks.timeline import _fetch_property
 
     mock_adapter = MagicMock()
-    mock_adapter.implied_directions = frozenset()
+    mock_adapter.implied_directions = None
     mock_adapter.fetch_sales = AsyncMock(return_value=SourceFetchResult(queries_attempted=1))
     mock_adapter.fetch_permits = AsyncMock(return_value=SourceFetchResult(queries_attempted=2))
 
@@ -1411,7 +1411,7 @@ async def test_fetch_property_records_the_address_matcher_split() -> None:
     )
 
     mock_adapter = MagicMock()
-    mock_adapter.implied_directions = frozenset()
+    mock_adapter.implied_directions = None
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(events=[rejected], queries_attempted=1)
     )
