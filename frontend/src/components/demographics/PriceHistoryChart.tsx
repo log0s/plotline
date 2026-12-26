@@ -39,10 +39,12 @@ export function PriceHistoryChart({
   // A line says "this price became that price", which is true only of one
   // unit. Sales of different lots at one address are drawn as separate
   // points (NV-20): the Navy Yard address is 129 condo lots.
+  // An API still on the older build sends no unit at all, which is also
+  // "not known".
   const firstUnit = summary.price_history[0].unit;
   const oneUnit =
     data.length > 1 &&
-    firstUnit !== null &&
+    typeof firstUnit === "string" &&
     summary.price_history.every((p) => p.unit === firstUnit);
 
   return (

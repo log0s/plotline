@@ -78,6 +78,24 @@ describe("PriceHistoryChart", () => {
     expect(points(container)).toBe(2);
   });
 
+  // The frontend and the API deploy separately. Until the API sends units,
+  // the points carry none. Delete-the-fix: test `firstUnit !== null` and
+  // an absent unit joins.
+  it("does not join sales from an API that sends no unit", () => {
+    const { container } = render(
+      <PriceHistoryChart
+        propertyEvents={events([
+          { date: "2012-05-01", price: 910000 } as PricePoint,
+          { date: "2016-03-01", price: 640000 } as PricePoint,
+        ])}
+        selectedYear={null}
+      />,
+    );
+
+    expect(lines(container)).toBe(0);
+    expect(points(container)).toBe(2);
+  });
+
   it("joins two sales of the same unit and states the change", () => {
     const { container, getByText } = render(
       <PriceHistoryChart
