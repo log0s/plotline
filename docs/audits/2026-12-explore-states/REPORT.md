@@ -518,7 +518,7 @@ fail anything.
 Added after the report was first committed. Same branch, same state: not
 merged, not pushed, not deployed.
 
-### 1. ES-1: the API exposes `Retry-After`
+### 1. ES-1: the API exposes `Retry-After` (`df9af2e`)
 
 - **The call:** add it on this branch, with a test that sends an `Origin`
   and fails without the line. The page must keep working when the header
@@ -537,7 +537,7 @@ merged, not pushed, not deployed.
   once when it cannot read the wait" still pins the second case. Until the
   API is deployed, production is that second case.
 
-### 2. ES-7: a malformed id is "Parcel not found"
+### 2. ES-7: a malformed id is "Parcel not found" (`2ad8f7e`)
 
 - **The call:** a parcel GET answered 404 or 422 reads as not found, with no
   retry control. This batch had made that case worse.
@@ -570,4 +570,23 @@ By the owner, with no change to the code:
 The owner drives a real browser against the local stack. This report's
 fourth point in "The short version" stands until then: no browser has seen
 the page.
+
+### 5. The checks at the new head
+
+Run at `4908dcf`, after the three commits above (`df9af2e`, `2ad8f7e`,
+`4908dcf`). They replace the table in "The checks".
+
+| Check | Result |
+|---|---|
+| `npm test` (vitest) | 15 files, 109 passed, 1 expected fail |
+| `npm run typecheck` | clean |
+| `npm run lint` | clean |
+| `prettier --check src` | clean |
+| `npm run build` | built |
+| `pytest`, whole suite, throwaway container | 1169 passed, 1 skipped |
+| `ruff check`, `ruff format --check`, `mypy app/` | clean |
+
+The local stack was then brought up on this head for the owner's browser
+session, with one local test parcel made for it. Nothing about that session
+is in the repository.
 
