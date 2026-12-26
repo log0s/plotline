@@ -4,6 +4,11 @@
 code commits on branch `stored-addresses`, `a8e96bb`, `851adaa` and `5241e7d`,
 plus the docs commit that adds this file. `main` is untouched at `8ffdac3`.
 
+**Later (2026-12-26):** merged, pushed and deployed as `c78a5d6`, read
+06:40Z. The four writes of "Steps for you" ran that day under the owner's
+authorization: `WRITES.md`. Every count below is as read before them; the 31
+parcels listed under item 4 no longer exist.
+
 **Deploy state, 2026-12-26T06:00Z. Nothing here is merged, pushed or
 deployed.** `origin/main` is `8ffdac3`, and `fly image show` gives
 `GH_SHA=8ffdac3` on both worker machines. Production still geocodes a bare

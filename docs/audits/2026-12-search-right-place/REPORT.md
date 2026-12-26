@@ -640,6 +640,11 @@ not mean the feeds hold nothing for the place: `742fc436` returned 7 rows.
 
 ### The 31 parcels with no house number
 
+**Later (2026-12-26):** these 31 parcels were deleted on 2026-12-26T07:03Z,
+with 14,345 rows, by the owner's decision:
+`../2026-12-stored-addresses/WRITES.md`. The ids below name rows that no
+longer exist.
+
 Read 2026-12-26T04:36Z. None holds a property row. "Adapter" marks a county whose feeds are asked on every run.
 
 | Parcel | Created | Stored address | County | Adapter |
