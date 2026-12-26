@@ -202,6 +202,29 @@ def get_census_snapshots(
     return results
 
 
+# States whose county-equivalent codes were replaced without any tract being
+# redrawn. Connecticut's eight counties became nine planning regions in ACS
+# 2022: Orange CT is 09009157100 through 2021 and 09170157100 after, the same
+# tract 1571 (``census.py``'s vintage map cites the Census Bureau's notice).
+_RECODED_PARENT_STATES = frozenset({"09"})
+
+
+def geography_key(tract_fips: str) -> str:
+    """What two snapshots must share to describe the same area.
+
+    Served on every snapshot as ``geography``, so the page's charts split a
+    series by the rule the sentences use.
+
+    The whole FIPS, except where the county part changed by recode alone
+    (NV-22): there the state and the tract code are the geography. One
+    parcel's series cannot cross a real county line, so dropping the county
+    part cannot join two different tracts.
+    """
+    if tract_fips[:2] in _RECODED_PARENT_STATES:
+        return tract_fips[:2] + tract_fips[5:]
+    return tract_fips
+
+
 def find_tract_runs(
     snapshots: list[CensusSnapshotRow],
 ) -> list[list[CensusSnapshotRow]]:
@@ -212,7 +235,7 @@ def find_tract_runs(
     """
     runs: list[list[CensusSnapshotRow]] = []
     for snap in snapshots:
-        if runs and runs[-1][-1].tract_fips == snap.tract_fips:
+        if runs and geography_key(runs[-1][-1].tract_fips) == geography_key(snap.tract_fips):
             runs[-1].append(snap)
         else:
             runs.append([snap])

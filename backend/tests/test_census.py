@@ -1121,6 +1121,84 @@ class TestComputeSubtitles:
         # Single-year facts still come from the newest data, not the span.
         assert any("Median resident age: 37.3" in s for s in subtitles)
 
+    def test_connecticuts_county_recode_is_not_a_boundary_change(self) -> None:
+        """NV-22, the Orange CT shape: tract 1571 under New Haven County
+        through ACS 2021, and under the South Central planning region from
+        ACS 2022. The same tract, so the trend runs to 2023 and names no
+        boundary change.
+
+        Delete-the-fix: compare whole FIPS codes and the sentence stops at
+        2021 "before the 2023 tract boundary change".
+        """
+        county, region = "09009157100", "09170157100"
+        series = [
+            (2010, "decennial", county, 5100),
+            (2015, "acs5", county, 5200),
+            (2020, "decennial", county, 5300),
+            (2021, "acs5", county, 5350),
+            (2023, "acs5", region, 5610),
+        ]
+        snapshots = [
+            CensusSnapshotRow(
+                id=uuid.uuid4(),
+                parcel_id=uuid.uuid4(),
+                tract_fips=tract,
+                dataset=dataset,
+                year=year,
+                total_population=pop,
+            )
+            for year, dataset, tract, pop in series
+        ]
+
+        assert compute_subtitles(snapshots) == ["Population grew 10% since 2010 (5,100 → 5,610)"]
+
+    def test_a_connecticut_tract_that_was_redrawn_is_still_a_boundary_change(self) -> None:
+        """The recode forgives the county part only. A different tract code
+        in Connecticut is a different area, as anywhere."""
+        series = [
+            (2010, "decennial", "09009157100", 5100),
+            (2015, "acs5", "09009157100", 5200),
+            (2021, "acs5", "09009157201", 2600),
+            (2023, "acs5", "09170157201", 2700),
+        ]
+        snapshots = [
+            CensusSnapshotRow(
+                id=uuid.uuid4(),
+                parcel_id=uuid.uuid4(),
+                tract_fips=tract,
+                dataset=dataset,
+                year=year,
+                total_population=pop,
+            )
+            for year, dataset, tract, pop in series
+        ]
+
+        (pop_subtitle,) = compute_subtitles(snapshots)
+        assert "since 2021 (2,600 → 2,700), within current tract boundaries" in pop_subtitle
+
+    def test_another_states_county_part_still_counts(self) -> None:
+        """Only a documented recode is forgiven. Elsewhere a changed county
+        part is a changed FIPS and the series is split."""
+        series = [
+            (2015, "acs5", "08031004107", 5800),
+            (2018, "acs5", "08031004107", 6100),
+            (2023, "acs5", "08005004107", 6972),
+        ]
+        snapshots = [
+            CensusSnapshotRow(
+                id=uuid.uuid4(),
+                parcel_id=uuid.uuid4(),
+                tract_fips=tract,
+                dataset=dataset,
+                year=year,
+                total_population=pop,
+            )
+            for year, dataset, tract, pop in series
+        ]
+
+        (pop_subtitle,) = compute_subtitles(snapshots)
+        assert "before the 2023 tract boundary change" in pop_subtitle
+
     def test_current_boundary_span_is_labelled(self) -> None:
         """When the longest run is the current tract, say so rather than nothing."""
         old, new = "08031004107", "08031004111"
@@ -1264,3 +1342,37 @@ class TestDemographicsEndpoint:
         assert data["snapshots"][0]["year"] == 2020
         assert data["snapshots"][1]["year"] == 2023
         assert data["snapshots"][1]["median_household_income"] == 72000
+
+    def test_snapshots_carry_the_geography_the_sentences_compare(self, client, db) -> None:
+        """NV-22 for the charts: the page marks a boundary change where two
+        neighbouring rows differ, and it compared FIPS codes. Each row now
+        says which area it describes, by the rule ``find_tract_runs`` uses.
+
+        Delete-the-fix: serve ``tract_fips`` as ``geography`` and the two
+        Connecticut rows differ.
+        """
+        from sqlalchemy import text
+
+        parcel_id = str(uuid.uuid4())
+        db.execute(
+            text(
+                "INSERT INTO parcels (id, address, latitude, longitude, point, census_tract_id) "
+                "VALUES (:id, 'x', 41.28, -73.02, 'POINT(-73.02 41.28)', '09170157100')"
+            ),
+            {"id": parcel_id},
+        )
+        for year, tract in ((2021, "09009157100"), (2023, "09170157100")):
+            db.execute(
+                text(
+                    "INSERT INTO census_snapshots"
+                    " (id, parcel_id, tract_fips, dataset, year, total_population)"
+                    " VALUES (:id, :pid, :tract, 'acs5', :yr, 5000)"
+                ),
+                {"id": str(uuid.uuid4()), "pid": parcel_id, "tract": tract, "yr": year},
+            )
+        db.commit()
+
+        snapshots = client.get(f"/api/v1/parcels/{parcel_id}/demographics").json()["snapshots"]
+
+        assert [s["tract_fips"] for s in snapshots] == ["09009157100", "09170157100"]
+        assert snapshots[0]["geography"] == snapshots[1]["geography"] == "09157100"

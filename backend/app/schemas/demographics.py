@@ -16,6 +16,10 @@ class CensusSnapshotResponse(BaseModel):
     # current tract: years published on older tract boundaries are fetched
     # against the tract that contained the parcel at that vintage.
     tract_fips: str
+    # Equal on two rows exactly when they describe the same area. Not always
+    # ``tract_fips``: a county recode changes the FIPS and nothing on the
+    # ground (NV-22). Compare this, not the FIPS, to find a boundary change.
+    geography: str
     total_population: int | None = None
     median_household_income: int | None = None
     median_home_value: int | None = None
