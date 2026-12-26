@@ -24,16 +24,20 @@ export const TRACT_BREAK_LINE = {
 };
 
 /**
- * Years at which the parcel's census tract changes, taken from the rows a
- * chart actually plots.
+ * Years at which the area the parcel's rows describe changes, taken from the
+ * rows a chart actually plots.
  *
  * Tracts are redrawn every decade, and a split makes the same address's counts
  * fall without anything on the ground changing. Pass the already-filtered
  * series so the returned year is guaranteed to be a category on the axis.
+ *
+ * Compares `geography`, the API's own key for "the same area", and not
+ * `tract_fips`: Connecticut's 2022 recode changed every tract's code and
+ * moved no tract (RT-5, NV-22).
  */
 export function findTractBreakYears(snapshots: CensusSnapshot[]): number[] {
   return snapshots
-    .filter((s, i) => i > 0 && s.tract_fips !== snapshots[i - 1].tract_fips)
+    .filter((s, i) => i > 0 && s.geography !== snapshots[i - 1].geography)
     .map((s) => s.year);
 }
 
