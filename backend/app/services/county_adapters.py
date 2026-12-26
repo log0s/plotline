@@ -1067,6 +1067,34 @@ def get_adapter_for_county(county: str, state_fips: str | None) -> CountyAdapter
     return COUNTY_ADAPTERS.get((normalized, state_fips))
 
 
+# Every source name an adapter writes, with the method that parses its rows.
+_ROW_PARSERS: dict[str, Callable[[dict[str, Any]], PropertyEventData | None]] = {
+    "denver_permits": DenverAdapter()._parse_permit,
+    "adams_permits": AdamsCountyAdapter()._parse_permit,
+    "dc_sales": DCAdapter()._parse_sale,
+    "dc_permits": DCAdapter()._parse_permit,
+    "san_jose_permits": SantaClaraAdapter()._parse_permit,
+    "nyc_sales": NewYorkCountyAdapter()._parse_sale,
+    "nyc_permits": NewYorkCountyAdapter()._parse_permit,
+}
+
+
+def stored_record_address(source: str, raw_data: dict[str, Any]) -> str | None:
+    """A stored row's street address, read as its adapter read it when fetched.
+
+    ``property_events`` has no address column: the address the matcher
+    judged lives only in ``raw_data``, under a different field per source.
+    Re-parsing the row is what keeps a re-check of stored rows on the same
+    address the fetch saw. ``None`` for a source no adapter writes, or a row
+    with no address.
+    """
+    parse = _ROW_PARSERS.get(source)
+    if parse is None:
+        return None
+    event = parse(raw_data)
+    return (event.situs_address or None) if event else None
+
+
 def get_supported_counties() -> list[str]:
     """Return list of supported county names."""
     return [adapter.county_name for adapter in COUNTY_ADAPTERS.values()]
