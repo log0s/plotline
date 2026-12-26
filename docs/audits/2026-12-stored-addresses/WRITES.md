@@ -276,3 +276,49 @@ All of it is the owner's. None of it was in the authorization.
 4. **The four over 50 m and the four low house numbers** above: a read of
    their pairs in the log.
 5. **The 13 left alone.** `75c90cec` is the one near miss.
+
+## Later, 2026-12-26: a fifth write, and three owner's calls
+
+Under a second one-time authorization, for the 30 failing rows on `64a47cd8`
+and nothing else. Read first, 07:11:46Z: the API and both worker machines are
+still on `c78a5d6`. `origin/main` had moved to `66a9bff`, the docs commit
+that adds this file; its CI run finished without a deploy, and the two differ
+in `docs/` only. Same worker machine, `857274c1e0ee68`.
+
+| # | Write | When (UTC) | Expected | Dry run before | Actual | Check after |
+|---|---|---|---|---|---|---|
+| 5 | Recheck delete, `--parcel 64a47cd8…` | 07:12:18Z | 30 rows, all `nyc_permits` | 07:12:03Z: `TOTAL: 30 of 64 stored row(s) fail the matcher.` By source: `nyc_permits: 30` | `Deleted 30 row(s).` Exit-code file: `0`. | 07:12:22Z: `TOTAL: 0 of 34 stored row(s) fail the matcher.` |
+| 6 | Full-scope requeue of that parcel | launched 07:12:45Z | 1 parcel | 07:12:30Z: gate passed on `c78a5d6`, 1 listed, full scope | `queued 1 timeline request(s), skipped 0.` Exit-code file: `0`. | Finished by 07:13:26Z: partial |
+
+No count differed. No command exited non-zero. The 30 were the 29 and the 1
+of step 2 above. The delete came before the requeue (CA-8).
+
+```sh
+python scripts/recheck_property_events.py --parcel 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1
+python scripts/recheck_property_events.py --parcel 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1 --delete --expect 30
+python scripts/requeue_parcels.py --require-sha c78a5d6 --dry-run 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1
+python scripts/requeue_parcels.py --require-sha c78a5d6 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1
+```
+
+The requeue ran detached. Its request, read 07:13:33Z:
+
+| Task | Status | Queries run / failed | Returned | Matched | Stored now |
+|---|---|---|---|---|---|
+| property | complete | 3 / 0 | 100 | 55 | 34 |
+| census, landsat, naip, sentinel2 | complete | n/a | n/a | n/a | n/a |
+| usgs_topo | failed: `504 Gateway Timeout` from the upstream | n/a | n/a | n/a | 8 topo rows, as before |
+
+- **The request is partial for the topo task alone**, the same upstream
+  timeout as the three in step 3. That makes four parcels for SA-13.
+- 100 returned is the NYC permits cap, and the parcel stores fewer rows than
+  it matched. Both were already on record for this parcel in
+  `../2026-12-county-answers/WRITES.md`; neither was looked into here.
+- A recheck dry run after the requeue: 0 of 34 fail.
+
+The owner's calls of the same message, recorded in STATUS.md:
+
+- **SA-11 is accepted as it stands**, because `8d9ee137` shows no wrong data.
+  Item 1 of "What is left" above is therefore not planned.
+- **SA-12 is this write.** Item 2 above is done.
+- **SA-13 goes to batch 5**, which requeues topo for every parcel. Item 3
+  above is done there, for four parcels and not three.
