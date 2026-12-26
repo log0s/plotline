@@ -71,7 +71,7 @@ def find_candidates(county_filter: str | None) -> list[tuple[uuid.UUID, str]]:
         )
 
         stmt = (
-            select(Parcel.id, Parcel.county)
+            select(Parcel.id, Parcel.county, Parcel.state_fips)
             .join(latest, latest.c.parcel_id == Parcel.id)
             .join(
                 TimelineRequest,
@@ -100,12 +100,12 @@ def find_candidates(county_filter: str | None) -> list[tuple[uuid.UUID, str]]:
         rows = db.execute(stmt).all()
 
     candidates: list[tuple[uuid.UUID, str]] = []
-    for parcel_id, county in rows:
+    for parcel_id, county, state_fips in rows:
         if county_filter and county.lower() != county_filter.lower():
             continue
         # Counties without an adapter were marked skipped, not complete, but
         # filter anyway so a retired adapter doesn't get pointless work.
-        if get_adapter_for_county(county) is None:
+        if get_adapter_for_county(county, state_fips) is None:
             continue
         candidates.append((parcel_id, county))
     return candidates

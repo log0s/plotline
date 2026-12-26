@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.services.address_normalizer import (
@@ -211,21 +212,49 @@ class TestClassifyPermit:
 
 class TestAdapterRegistry:
     def test_denver_lookup(self) -> None:
-        adapter = get_adapter_for_county("Denver")
+        adapter = get_adapter_for_county("Denver", "08")
         assert adapter is not None
         assert adapter.county_name == "Denver"
 
     def test_denver_county_suffix(self) -> None:
-        adapter = get_adapter_for_county("Denver County")
+        adapter = get_adapter_for_county("Denver County", "08")
         assert adapter is not None
 
     def test_adams_lookup(self) -> None:
-        adapter = get_adapter_for_county("Adams")
+        adapter = get_adapter_for_county("Adams", "08")
         assert adapter is not None
 
     def test_unsupported_county(self) -> None:
-        assert get_adapter_for_county("El Paso") is None
-        assert get_adapter_for_county("Los Angeles") is None
+        assert get_adapter_for_county("El Paso", "08") is None
+        assert get_adapter_for_county("Los Angeles", "06") is None
+
+    @pytest.mark.parametrize(
+        ("county", "state"),
+        [
+            ("Adams", "42"),  # Gettysburg, Pennsylvania
+            ("Adams", "17"),  # Quincy, Illinois
+            ("Denver", "36"),
+            ("Santa Clara", "08"),
+            ("New York", "06"),
+            ("District of Columbia", "08"),
+        ],
+    )
+    def test_a_county_name_in_another_state_has_no_adapter(self, county: str, state: str) -> None:
+        """NV-01: any Adams County got Colorado's data source.
+
+        Delete-the-fix: key ``COUNTY_ADAPTERS`` by name alone and every
+        case returns the Colorado, California, New York or DC adapter.
+        """
+        assert get_adapter_for_county(county, state) is None
+
+    def test_an_unknown_state_has_no_adapter(self) -> None:
+        assert get_adapter_for_county("Adams", None) is None
+        assert get_adapter_for_county("Adams", "") is None
+
+    def test_every_adapter_is_found_in_its_own_state(self) -> None:
+        for (county, state), adapter in COUNTY_ADAPTERS.items():
+            assert get_adapter_for_county(county, state) is adapter
+            assert get_adapter_for_county(f"{county.title()} County", state) is adapter
 
     def test_supported_counties_list(self) -> None:
         counties = get_supported_counties()
@@ -308,8 +337,9 @@ class TestPropertyEventsDB:
 
         db.execute(
             sa_text(
-                """INSERT INTO parcels (id, address, latitude, longitude, point, county)
-                   VALUES (:id, :addr, :lat, :lng, :point, :county)"""
+                """INSERT INTO parcels
+                       (id, address, latitude, longitude, point, county, state_fips)
+                   VALUES (:id, :addr, :lat, :lng, :point, :county, :state)"""
             ),
             {
                 "id": str(parcel_id),
@@ -318,6 +348,7 @@ class TestPropertyEventsDB:
                 "lng": -104.9903,
                 "point": "POINT(-104.9903 39.7392)",
                 "county": "Denver",
+                "state": "08",
             },
         )
         db.commit()
@@ -532,8 +563,9 @@ class TestEventsEndpoint:
 
         db.execute(
             sa_text(
-                """INSERT INTO parcels (id, address, latitude, longitude, point, county)
-                   VALUES (:id, :addr, :lat, :lng, :point, :county)"""
+                """INSERT INTO parcels
+                       (id, address, latitude, longitude, point, county, state_fips)
+                   VALUES (:id, :addr, :lat, :lng, :point, :county, :state)"""
             ),
             {
                 "id": str(parcel_id),
@@ -542,6 +574,7 @@ class TestEventsEndpoint:
                 "lng": -104.9903,
                 "point": "POINT(-104.9903 39.7392)",
                 "county": "Denver",
+                "state": "08",
             },
         )
         db.commit()
@@ -598,14 +631,41 @@ class TestEventsEndpoint:
         resp = client.get(f"/api/v1/parcels/{fake_id}/events")
         assert resp.status_code == 404
 
+    @pytest.mark.parametrize(("state", "supported"), [("08", True), ("42", False), (None, False)])
+    def test_supported_needs_the_state_as_well_as_the_name(
+        self, client, db: Session, state: str | None, supported: bool
+    ) -> None:
+        """NV-01, the API caller: Adams County, Pennsylvania read "supported".
+
+        Delete-the-fix: look the adapter up by county name alone and the
+        Pennsylvania and unknown-state parcels are reported as supported.
+        """
+        parcel_id = uuid.uuid4()
+        from sqlalchemy import text as sa_text
+
+        db.execute(
+            sa_text(
+                """INSERT INTO parcels
+                       (id, address, latitude, longitude, point, county, state_fips)
+                   VALUES (:id, :addr, 39.83, -77.23, 'POINT(-77.23 39.83)', 'Adams', :state)"""
+            ),
+            {"id": str(parcel_id), "addr": "100 Baltimore St, Gettysburg, PA", "state": state},
+        )
+        db.commit()
+
+        data = client.get(f"/api/v1/parcels/{parcel_id}/events").json()
+        assert data["county"] == "Adams"
+        assert data["supported"] is supported
+
     def test_unsupported_county(self, client, db: Session) -> None:
         parcel_id = uuid.uuid4()
         from sqlalchemy import text as sa_text
 
         db.execute(
             sa_text(
-                """INSERT INTO parcels (id, address, latitude, longitude, point, county)
-                   VALUES (:id, :addr, :lat, :lng, :point, :county)"""
+                """INSERT INTO parcels
+                       (id, address, latitude, longitude, point, county, state_fips)
+                   VALUES (:id, :addr, :lat, :lng, :point, :county, :state)"""
             ),
             {
                 "id": str(parcel_id),
@@ -614,6 +674,7 @@ class TestEventsEndpoint:
                 "lng": -104.8214,
                 "point": "POINT(-104.8214 38.8339)",
                 "county": "El Paso",
+                "state": "08",
             },
         )
         db.commit()

@@ -680,7 +680,7 @@ def maybe_refetch_for_backfill(
     if parcel.county:
         from app.services.county_adapters import get_adapter_for_county
 
-        if get_adapter_for_county(parcel.county):
+        if get_adapter_for_county(parcel.county, parcel.state_fips):
             prop_task = (
                 db.execute(
                     select(TimelineRequestTask)

@@ -8,7 +8,7 @@ and Socrata (New York County).
 
 Architecture:
     CountyAdapter (ABC) → DenverAdapter, AdamsCountyAdapter, ...
-    COUNTY_ADAPTERS registry → get_adapter_for_county(county_name)
+    COUNTY_ADAPTERS registry → get_adapter_for_county(county_name, state_fips)
 """
 
 from __future__ import annotations
@@ -969,19 +969,28 @@ def classify_permit(raw_type: str) -> str:
 
 # ── Adapter registry ──────────────────────────────────────────────────────────
 
-COUNTY_ADAPTERS: dict[str, CountyAdapter] = {
-    "denver": DenverAdapter(),
-    "adams": AdamsCountyAdapter(),
-    "district of columbia": DCAdapter(),
-    "santa clara": SantaClaraAdapter(),
-    "new york": NewYorkCountyAdapter(),
+# Keyed by county name and state FIPS. A county name is not unique: twelve
+# states have an Adams County, and by name alone every one of them got
+# Colorado's data source (NV-01).
+COUNTY_ADAPTERS: dict[tuple[str, str], CountyAdapter] = {
+    ("denver", "08"): DenverAdapter(),
+    ("adams", "08"): AdamsCountyAdapter(),
+    ("district of columbia", "11"): DCAdapter(),
+    ("santa clara", "06"): SantaClaraAdapter(),
+    ("new york", "36"): NewYorkCountyAdapter(),
 }
 
 
-def get_adapter_for_county(county: str) -> CountyAdapter | None:
-    """Return the appropriate adapter, or None if the county isn't supported."""
+def get_adapter_for_county(county: str, state_fips: str | None) -> CountyAdapter | None:
+    """Return the adapter for this county in this state, or None.
+
+    A parcel whose state is unknown gets None: the name alone cannot say
+    which Adams County it is.
+    """
+    if not state_fips:
+        return None
     normalized = county.lower().replace(" county", "").strip()
-    return COUNTY_ADAPTERS.get(normalized)
+    return COUNTY_ADAPTERS.get((normalized, state_fips))
 
 
 def get_supported_counties() -> list[str]:

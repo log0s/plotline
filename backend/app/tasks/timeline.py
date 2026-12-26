@@ -1285,6 +1285,7 @@ async def _fetch_property(
     parcel_id: uuid.UUID,
     timeline_request_id: uuid.UUID,
     county: str,
+    state_fips: str | None,
     normalized_address: str,
     app_token: str | None = None,
 ) -> int:
@@ -1292,7 +1293,7 @@ async def _fetch_property(
 
     Returns the number of events saved.
     """
-    adapter = get_adapter_for_county(county)
+    adapter = get_adapter_for_county(county, state_fips)
     if not adapter:
         logger.info(
             "No property adapter for county",
@@ -1546,6 +1547,7 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
         lat, lng = parcel.latitude, parcel.longitude
         tract_fips = parcel.census_tract_id
         county = parcel.county
+        state_fips = parcel.state_fips
         normalized_address = parcel.normalized_address or parcel.address
 
         # A late message for a finished request stops here. Running it would
@@ -1660,6 +1662,7 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
                     parcel_id,
                     req_uuid,
                     county,
+                    state_fips,
                     normalized_address,
                     app_token=settings.socrata_app_token,
                 ),

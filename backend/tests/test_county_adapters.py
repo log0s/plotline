@@ -188,10 +188,10 @@ async def test_san_jose_permits_fans_out_across_resources() -> None:
 
 
 def test_adapter_registry_strips_county_suffix_and_lowercases() -> None:
-    assert isinstance(get_adapter_for_county("Denver County"), DenverAdapter)
-    assert isinstance(get_adapter_for_county("denver"), DenverAdapter)
-    assert isinstance(get_adapter_for_county("New York"), NewYorkCountyAdapter)
-    assert get_adapter_for_county("Nonexistent") is None
+    assert isinstance(get_adapter_for_county("Denver County", "08"), DenverAdapter)
+    assert isinstance(get_adapter_for_county("denver", "08"), DenverAdapter)
+    assert isinstance(get_adapter_for_county("New York", "36"), NewYorkCountyAdapter)
+    assert get_adapter_for_county("Nonexistent", "08") is None
 
 
 # ── Malformed portal responses ────────────────────────────────────────────────

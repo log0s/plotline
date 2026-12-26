@@ -322,8 +322,23 @@ def _backfill_setup(
         )
     db.commit()
 
-    parcel = SimpleNamespace(id=parcel_id, census_tract_id=None, county="Denver")
+    parcel = SimpleNamespace(id=parcel_id, census_tract_id=None, county="Denver", state_fips="08")
     return parcel, req
+
+
+def test_backfill_ignores_a_county_name_from_another_state(db: Session) -> None:
+    """NV-01, the backfill caller: a failed task for Denver County, New York
+    is not Colorado's to retry.
+
+    Delete-the-fix: look the adapter up by ``parcel.county`` alone and the
+    failed task dispatches a refetch.
+    """
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _backfill_setup(db, "failed")
+    parcel.state_fips = "36"
+
+    assert maybe_refetch_for_backfill(db, parcel, req) is None
 
 
 def test_backfill_retries_failed_property_task(db: Session) -> None:

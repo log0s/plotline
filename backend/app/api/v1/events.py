@@ -50,7 +50,7 @@ def get_property_events(
     # Look up parcel (raw SQL to avoid GeoAlchemy2 issues in tests)
     row = (
         db.execute(
-            sa_text("SELECT id, county FROM parcels WHERE id = :id"),
+            sa_text("SELECT id, county, state_fips FROM parcels WHERE id = :id"),
             {"id": str(parcel_id)},
         )
         .mappings()
@@ -60,7 +60,7 @@ def get_property_events(
         raise HTTPException(status_code=404, detail="Parcel not found")
 
     county = row["county"]
-    supported = bool(county and get_adapter_for_county(county))
+    supported = bool(county and get_adapter_for_county(county, row["state_fips"]))
 
     # Parse event type filter
     event_types: list[str] | None = None
