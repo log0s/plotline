@@ -476,22 +476,38 @@ class TestPropertyEventsDB:
 # ── Price History / Appreciation ──────────────────────────────────────────────
 
 
+def _sale(
+    year: int,
+    price: int,
+    *,
+    source: str = "nyc_sales",
+    record_id: str | None = None,
+    raw: dict[str, str] | None = None,
+) -> PropertyEventRow:
+    return PropertyEventRow(
+        id=uuid.uuid4(),
+        parcel_id=uuid.uuid4(),
+        event_type="sale",
+        event_date=date(year, 1, 1),
+        sale_price=price,
+        permit_type=None,
+        permit_description=None,
+        permit_valuation=None,
+        description="",
+        source=source,
+        source_record_id=record_id or f"{source}-{year}-{price}",
+        raw_data=raw,
+    )
+
+
+def _nyc(year: int, price: int, lot: str = "12", apartment: str = "") -> PropertyEventRow:
+    return _sale(year, price, raw={"block": "1033", "lot": lot, "apartment_number": apartment})
+
+
 class TestPriceSummary:
     def test_appreciation_calculation(self) -> None:
         events = [
-            PropertyEventRow(
-                id=uuid.uuid4(),
-                parcel_id=uuid.uuid4(),
-                event_type="sale",
-                event_date=date(2000, 1, 1),
-                sale_price=100000,
-                permit_type=None,
-                permit_description=None,
-                permit_valuation=None,
-                description="",
-                source="denver_sales",
-                source_record_id="S1",
-            ),
+            _nyc(2000, 100000),
             PropertyEventRow(
                 id=uuid.uuid4(),
                 parcel_id=uuid.uuid4(),
@@ -505,19 +521,7 @@ class TestPriceSummary:
                 source="denver_permits",
                 source_record_id="P1",
             ),
-            PropertyEventRow(
-                id=uuid.uuid4(),
-                parcel_id=uuid.uuid4(),
-                event_type="sale",
-                event_date=date(2020, 6, 1),
-                sale_price=400000,
-                permit_type=None,
-                permit_description=None,
-                permit_valuation=None,
-                description="",
-                source="denver_sales",
-                source_record_id="S2",
-            ),
+            _nyc(2020, 400000),
         ]
         summary = compute_price_summary(events)
         assert summary["total_events"] == 3
@@ -525,6 +529,64 @@ class TestPriceSummary:
         assert summary["total_permits"] == 1
         assert len(summary["price_history"]) == 2
         assert summary["appreciation"] == "300% since first recorded sale"
+        assert {p["unit"] for p in summary["price_history"]} == {"1033-12-"}
+
+    # NV-20. Delete-the-fix: compare the first and last sale whatever they
+    # sold, as before, and every "is None" below becomes a percentage.
+
+    def test_sales_of_different_lots_state_no_price_change(self) -> None:
+        """The Navy Yard page: "-39% since first recorded sale" over 16 lots.
+
+        DC's layer holds one row per lot, its last sale, so no DC address
+        can show a change.
+        """
+        events = [
+            _sale(2010 + i, 900000 - 20000 * i, source="dc_sales", record_id=f"0771 {2000 + i}")
+            for i in range(16)
+        ]
+
+        summary = compute_price_summary(events)
+
+        assert summary["appreciation"] is None
+        assert len({p["unit"] for p in summary["price_history"]}) == 16
+
+    def test_co_op_apartments_on_one_lot_are_different_units(self) -> None:
+        events = [_nyc(2017, 500000, apartment="4B"), _nyc(2021, 900000, apartment="9C")]
+
+        assert compute_price_summary(events)["appreciation"] is None
+
+    def test_an_apartment_written_into_the_address_counts(self) -> None:
+        raw = {"block": "1033", "lot": "12"}
+        events = [
+            _sale(2017, 500000, raw={**raw, "address": "350 WEST 42ND STREET, 35C"}),
+            _sale(2021, 600000, raw={**raw, "address": "350 W 42 ST, 35c"}),
+            _sale(2019, 100000, raw={**raw, "address": "350 WEST 42ND STREET, 19K"}),
+        ]
+
+        summary = compute_price_summary(events)
+
+        assert summary["appreciation"] == "20% for the one unit sold more than once"
+
+    def test_two_units_each_sold_twice_state_no_single_change(self) -> None:
+        events = [
+            _nyc(2016, 400000, lot="1001"),
+            _nyc(2020, 500000, lot="1001"),
+            _nyc(2017, 800000, lot="1002"),
+            _nyc(2022, 700000, lot="1002"),
+        ]
+
+        assert compute_price_summary(events)["appreciation"] is None
+
+    def test_a_source_that_does_not_say_what_was_sold_pairs_nothing(self) -> None:
+        events = [
+            _sale(2000, 100000, source="denver_sales"),
+            _sale(2020, 400000, source="denver_sales"),
+        ]
+
+        summary = compute_price_summary(events)
+
+        assert summary["appreciation"] is None
+        assert [p["unit"] for p in summary["price_history"]] == [None, None]
 
     def test_single_sale_no_appreciation(self) -> None:
         events = [

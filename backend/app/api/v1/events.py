@@ -113,7 +113,8 @@ def get_property_events(
             total_sales=summary_data["total_sales"],
             total_permits=summary_data["total_permits"],
             price_history=[
-                PricePoint(date=p["date"], price=p["price"]) for p in summary_data["price_history"]
+                PricePoint(date=p["date"], price=p["price"], unit=p["unit"])
+                for p in summary_data["price_history"]
             ],
             appreciation=summary_data["appreciation"],
         ),

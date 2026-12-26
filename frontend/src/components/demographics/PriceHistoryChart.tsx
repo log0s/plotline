@@ -36,7 +36,14 @@ export function PriceHistoryChart({
     }),
   }));
 
-  const singlePoint = data.length === 1;
+  // A line says "this price became that price", which is true only of one
+  // unit. Sales of different lots at one address are drawn as separate
+  // points (NV-20): the Navy Yard address is 129 condo lots.
+  const firstUnit = summary.price_history[0].unit;
+  const oneUnit =
+    data.length > 1 &&
+    firstUnit !== null &&
+    summary.price_history.every((p) => p.unit === firstUnit);
 
   return (
     <motion.div
@@ -49,7 +56,7 @@ export function PriceHistoryChart({
         subtitle={summary.appreciation ?? undefined}
       />
       <ResponsiveContainer width="100%" height={140}>
-        {singlePoint ? (
+        {!oneUnit ? (
           <ScatterChart data={data} margin={CHART_MARGIN}>
             <CartesianGrid strokeDasharray="3 3" stroke={COLORS.grid} />
             <XAxis

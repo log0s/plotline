@@ -25,10 +25,15 @@ class PropertyEventResponse(BaseModel):
 
 
 class PricePoint(BaseModel):
-    """A single sale price data point."""
+    """A single sale price data point.
+
+    ``unit`` says what was sold. Two points are one unit's history only when
+    their units are equal and not null.
+    """
 
     date: str
     price: int
+    unit: str | None = None
 
 
 class EventsSummary(BaseModel):

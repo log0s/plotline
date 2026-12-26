@@ -954,6 +954,39 @@ class NewYorkCountyAdapter(CountyAdapter):
         return None
 
 
+# ── What a sale row sold ──────────────────────────────────────────────────────
+
+
+def sale_unit(
+    source: str, source_record_id: str | None, raw_data: dict[str, Any] | None
+) -> str | None:
+    """The thing a sale row sold, so two sales can be known to be of one unit.
+
+    One address is often many units: 1300 4TH ST SE is 129 priced lots in
+    DC's layer. A price change means something only between two sales of
+    the same one (NV-20). ``None`` when the source does not say, and a row
+    with no unit is never paired with another.
+
+    * DC: the SSL (square, suffix, lot), which is one condo unit.
+    * NYC: block and lot, plus the apartment. A condo unit has its own lot.
+      A co-op's units share the building's lot and differ only by the
+      apartment, which NYC writes in ``apartment_number`` or after a comma
+      in the address.
+    """
+    raw = raw_data or {}
+    if source == "dc_sales":
+        return source_record_id or None
+    if source == "nyc_sales":
+        block, lot = raw.get("block"), raw.get("lot")
+        if not block or not lot:
+            return None
+        apartment = str(raw.get("apartment_number") or "").strip()
+        if not apartment:
+            apartment = str(raw.get("address") or "").partition(",")[2].strip()
+        return f"{block}-{lot}-{apartment.upper()}"
+    return None
+
+
 # ── Shared epoch-ms date parser ──────────────────────────────────────────────
 
 

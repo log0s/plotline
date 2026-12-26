@@ -165,6 +165,9 @@ export interface PropertyEvent {
 export interface PricePoint {
   date: string;
   price: number;
+  /** What was sold. Two points are one unit's history only when these are
+   * equal and not null. */
+  unit: string | null;
 }
 
 export interface EventsSummary {

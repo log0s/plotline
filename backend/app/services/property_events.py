@@ -19,6 +19,8 @@ from typing import Any
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
+from app.services.county_adapters import sale_unit
+
 logger = logging.getLogger(__name__)
 
 
@@ -186,11 +188,18 @@ def compute_price_summary(
     """Compute price history and appreciation from sale events.
 
     Returns a dict with:
-        - price_history: list of {date, price} dicts
+        - price_history: list of {date, price, unit} dicts
         - appreciation: human-readable appreciation string or None
         - total_sales: count of sales
         - total_permits: count of permits
         - total_events: total event count
+
+    A price change is stated only between two sales of the same unit. The
+    first and last sale of an address used to be compared whatever they
+    sold: the Navy Yard page read "-39% since first recorded sale" across
+    16 sales of 16 different lots (NV-20). With no unit sold twice there is
+    no change to state. With several, no one of them is the address's, so
+    none is stated either.
     """
     sales = [
         e
@@ -199,15 +208,29 @@ def compute_price_summary(
     ]
     sales.sort(key=lambda e: e.event_date or date.min)
 
-    price_history = [{"date": str(s.event_date), "price": s.sale_price} for s in sales]
+    units = [sale_unit(s.source, s.source_record_id, s.raw_data) for s in sales]
+    price_history = [
+        {"date": str(s.event_date), "price": s.sale_price, "unit": unit}
+        for s, unit in zip(sales, units, strict=True)
+    ]
+
+    by_unit: dict[str, list[PropertyEventRow]] = {}
+    for sale, unit in zip(sales, units, strict=True):
+        if unit is not None:
+            by_unit.setdefault(unit, []).append(sale)
+    resold = [unit_sales for unit_sales in by_unit.values() if len(unit_sales) >= 2]
 
     appreciation: str | None = None
-    if len(sales) >= 2:
-        first_price = sales[0].sale_price
-        last_price = sales[-1].sale_price
-        if first_price and last_price and first_price > 0:
+    if len(resold) == 1:
+        first_price = resold[0][0].sale_price
+        last_price = resold[0][-1].sale_price
+        if first_price and last_price:
             pct = round(((last_price - first_price) / first_price) * 100)
-            appreciation = f"{pct}% since first recorded sale"
+            appreciation = (
+                f"{pct}% since first recorded sale"
+                if len(resold[0]) == len(sales)
+                else f"{pct}% for the one unit sold more than once"
+            )
 
     total_sales = sum(1 for e in events if e.event_type == "sale")
     total_permits = sum(1 for e in events if e.event_type.startswith("permit_"))
