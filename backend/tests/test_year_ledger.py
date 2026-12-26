@@ -624,14 +624,25 @@ async def _run_topo(
         ),
         patch("app.tasks.timeline.topo_service.extract_bbox_wkt", return_value=None),
     ):
-        return await _fetch_usgs_topo(_BBOX, parcel_id, request_id)
+        return await _fetch_usgs_topo(_BBOX, parcel_id, request_id, 39.5, -104.5)
 
 
-def _topo_product(source_id: str, published: str) -> dict[str, object]:
+# West, south, east, north. `_seed_request` puts the parcel at 39.5, -104.5.
+_SHEET_OVER_THE_PARCEL = (-104.5625, 39.4375, -104.4375, 39.5625)
+_SHEET_NEXT_DOOR = (-104.4375, 39.4375, -104.3125, 39.5625)
+
+
+def _topo_product(
+    source_id: str,
+    published: str,
+    bounds: tuple[float, float, float, float] = _SHEET_OVER_THE_PARCEL,
+    extent: str = "7.5 x 7.5 minute",
+) -> dict[str, object]:
     return {
         "sourceId": source_id,
         "publicationDate": published,
-        "extent": "7.5 x 7.5 minute",
+        "extent": extent,
+        "boundingBox": dict(zip(("minX", "minY", "maxX", "maxY"), bounds, strict=True)),
         "urls": {"GeoTIFF": f"https://example.com/{source_id}.tif"},
     }
 
@@ -652,6 +663,45 @@ async def test_topo_records_ok_per_decade(committing_db: sessionmaker[Session]) 
     rows = _ledger_rows(committing_db)
     assert rows[("usgs_topo", "1950s")]["outcome"] == "ok"
     assert rows[("usgs_topo", "1960s")]["outcome"] == "ok"
+
+
+def _served_topo_items(factory: sessionmaker[Session], parcel_id: uuid.UUID) -> dict[str, str]:
+    """Decade -> the sheet served for it."""
+    with factory() as db:
+        rows = db.execute(
+            text(
+                "SELECT ps.group_key, s.item_id FROM parcel_scenes ps"
+                " JOIN scenes s ON s.id = ps.scene_id"
+                " WHERE ps.parcel_id = :p AND ps.source = 'usgs_topo'"
+            ),
+            {"p": str(parcel_id)},
+        ).all()
+    return {str(r[0]): str(r[1]) for r in rows}
+
+
+@pytest.mark.asyncio
+async def test_topo_serves_the_sheet_over_the_parcel_not_the_better_ranked_neighbour(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-05. Delete-the-fix: the `sheet_contains_point` test in
+    `select_topo_items`, or the point `_search_and_persist_topo` hands it.
+
+    The neighbour is the finer sheet, so detail alone picks it.
+    """
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [
+            _topo_product("NEXT-DOOR-1955", "1955-01-01", _SHEET_NEXT_DOOR),
+            _topo_product("OVER-1957", "1957-01-01", extent="15 x 15 minute"),
+            _topo_product("NEXT-DOOR-1963", "1963-01-01", _SHEET_NEXT_DOOR),
+        ],
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {"1950s": "OVER-1957"}
 
 
 @pytest.mark.asyncio

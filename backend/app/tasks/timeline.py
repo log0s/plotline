@@ -794,6 +794,8 @@ async def _fetch_usgs_topo(
     search_bbox: tuple[float, float, float, float],
     parcel_id: uuid.UUID,
     timeline_request_id: uuid.UUID,
+    lat: float,
+    lng: float,
 ) -> int:
     """Fetch USGS Historical Topographic Maps and persist snapshots.
 
@@ -804,7 +806,7 @@ async def _fetch_usgs_topo(
     _set_task_status(timeline_request_id, source_name, "processing")
 
     try:
-        return await _search_and_persist_topo(search_bbox, parcel_id, timeline_request_id)
+        return await _search_and_persist_topo(search_bbox, parcel_id, timeline_request_id, lat, lng)
     except Exception as exc:
         logger.error("USGS topo fetch failed", exc_info=exc)
         _set_task_status(timeline_request_id, source_name, "failed", error_message=str(exc))
@@ -815,6 +817,8 @@ async def _search_and_persist_topo(
     search_bbox: tuple[float, float, float, float],
     parcel_id: uuid.UUID,
     timeline_request_id: uuid.UUID,
+    lat: float,
+    lng: float,
 ) -> int:
     from app.db import SessionLocal
 
@@ -843,7 +847,7 @@ async def _search_and_persist_topo(
         raise
 
     raw_items = search.items
-    selected = topo_service.select_topo_items(raw_items)
+    selected = topo_service.select_topo_items(raw_items, lat, lng)
 
     if search.truncated:
         ledger.record(
@@ -1647,7 +1651,7 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
         coros.append(
             (
                 "usgs_topo",
-                _fetch_usgs_topo(search_bbox, parcel_id, req_uuid),
+                _fetch_usgs_topo(search_bbox, parcel_id, req_uuid, lat, lng),
             )
         )
     if "census" in scoped and tract_fips:

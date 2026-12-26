@@ -37,6 +37,68 @@ def test_publication_date_is_none_when_absent() -> None:
     assert usgs_topo.extract_publication_date({"sourceId": "a"}) is None
 
 
+# ── Selection: only a sheet that contains the parcel (NV-05) ────────────────
+
+_LAT, _LNG = 39.5, -104.5
+_OVER = (-104.5625, 39.4375, -104.4375, 39.5625)
+_NEXT_DOOR = (-104.4375, 39.4375, -104.3125, 39.5625)
+
+
+def _sheet(
+    source_id: str,
+    pub_date: str,
+    bounds: tuple[float, float, float, float] | None,
+    extent: str = "7.5 x 7.5 minute",
+) -> dict[str, Any]:
+    sheet = _product(source_id, pub_date) | {"extent": extent}
+    if bounds is not None:
+        sheet["boundingBox"] = dict(zip(("minX", "minY", "maxX", "maxY"), bounds, strict=True))
+    return sheet
+
+
+def _selected_ids(items: list[dict[str, Any]]) -> list[str]:
+    return [str(i["sourceId"]) for i in usgs_topo.select_topo_items(items, _LAT, _LNG)]
+
+
+def test_the_sheet_over_the_parcel_beats_a_finer_sheet_next_door() -> None:
+    """Delete-the-fix: `sheet_contains_point` in `select_topo_items`. Ranked on
+    detail and date alone, the 7.5-minute neighbour wins the decade."""
+    items = [
+        _sheet("next-door", "1955-01-01", _NEXT_DOOR),
+        _sheet("over", "1957-01-01", _OVER, extent="15 x 15 minute"),
+    ]
+
+    assert _selected_ids(items) == ["over"]
+
+
+def test_a_decade_with_no_sheet_over_the_parcel_selects_nothing() -> None:
+    items = [
+        _sheet("next-door-1955", "1955-01-01", _NEXT_DOOR),
+        _sheet("over-1963", "1963-01-01", _OVER),
+    ]
+
+    assert _selected_ids(items) == ["over-1963"]
+
+
+def test_a_parcel_on_the_sheet_edge_is_on_the_sheet() -> None:
+    """Two quads share the edge a parcel sits on; neither is the wrong map."""
+    west, south, east, north = _OVER
+    on_the_edge = (_LNG, south, east, north)
+
+    assert _selected_ids([_sheet("edge", "1955-01-01", on_the_edge)]) == ["edge"]
+
+
+@pytest.mark.parametrize(
+    "bounding_box", [None, {}, {"minX": "west", "minY": 39.0, "maxX": -104.0, "maxY": 40.0}]
+)
+def test_a_sheet_with_no_readable_extent_is_not_selected(bounding_box: object) -> None:
+    sheet = _sheet("no-extent", "1955-01-01", None)
+    if bounding_box is not None:
+        sheet["boundingBox"] = bounding_box
+
+    assert _selected_ids([sheet]) == []
+
+
 # ── Cap-hit warning ──────────────────────────────────────────────────────────
 
 

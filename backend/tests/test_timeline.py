@@ -1739,7 +1739,7 @@ async def test_fetch_usgs_topo_error_marks_failed() -> None:
         ),
         patch("app.tasks.timeline.imagery_service.update_request_task") as mock_update,
     ):
-        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id)
+        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id, 39.5, -104.5)
 
     assert count == 0
     update_calls = mock_update.call_args_list
@@ -1852,7 +1852,7 @@ async def test_fetch_usgs_topo_skips_products_without_source_id() -> None:
         patch("app.tasks.timeline.imagery_service.reconcile_source_snapshots") as mock_reconcile,
         patch("app.tasks.timeline.imagery_service.update_request_task"),
     ):
-        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id)
+        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id, 39.5, -104.5)
 
     # Since ADR step 4 the loop stages selections and the reconcile writes
     # them, so what the loop decided is read off the reconcile's argument
@@ -1908,7 +1908,7 @@ async def test_fetch_usgs_topo_skips_products_with_unparseable_date(
         patch("app.tasks.timeline.imagery_service.update_request_task"),
         caplog.at_level(logging.WARNING, logger="app.tasks.timeline"),
     ):
-        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id)
+        count = await _fetch_usgs_topo((-105, 39, -104, 40), parcel_id, req_id, 39.5, -104.5)
 
     assert count == 1
     selected = mock_reconcile.call_args.args[3]

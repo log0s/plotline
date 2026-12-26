@@ -133,8 +133,29 @@ async def search_usgs_topo_products(
     )
 
 
-def select_topo_items(items: list[dict[str, object]]) -> list[dict[str, object]]:
+def sheet_contains_point(item: dict[str, object], lat: float, lng: float) -> bool:
+    """True if the sheet's TNM ``boundingBox`` contains the point, edges included.
+
+    A sheet with no readable extent cannot be shown to contain the point, so
+    it does not: the rule is containment, not the absence of a miss.
+    """
+    bounds = _bounds(item)
+    if bounds is None:
+        return False
+    w, s, e, n = bounds
+    return w <= lng <= e and s <= lat <= n
+
+
+def select_topo_items(
+    items: list[dict[str, object]], lat: float, lng: float
+) -> list[dict[str, object]]:
     """Pick one topo map per decade — best detail, earliest year.
+
+    Only a sheet whose extent contains the parcel's point is a candidate. The
+    TNM search is a bbox intersection, so it returns every neighbouring quad
+    the search box touches, and ranking those by detail alone served the
+    sheet next door on 79 of 324 local cards (NV-05). A decade with no
+    containing sheet gets no card.
 
     Within each decade, prefers 7.5-minute quads (most detail) over coarser
     sheets, and within the same extent picks the earliest publication year.
@@ -145,7 +166,7 @@ def select_topo_items(items: list[dict[str, object]]) -> list[dict[str, object]]
     by_decade: dict[str, list[dict[str, object]]] = defaultdict(list)
     for item in items:
         year = _publication_year(item)
-        if year is None:
+        if year is None or not sheet_contains_point(item, lat, lng):
             continue
         by_decade[encode_group_key("decade", year)].append(item)
 
@@ -192,15 +213,22 @@ def extract_source_id(item: dict[str, object]) -> str:
 
 def extract_bbox_wkt(item: dict[str, object]) -> str | None:
     """Convert a TNM bounding box to a WKT POLYGON string."""
+    bounds = _bounds(item)
+    if bounds is None:
+        return None
+    w, s, e, n = bounds
+    return f"SRID=4326;POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))"
+
+
+def _bounds(item: dict[str, object]) -> tuple[float, float, float, float] | None:
+    """The sheet's (west, south, east, north), or None if TNM sent no usable one."""
     bb = item.get("boundingBox")
     if not isinstance(bb, dict):
         return None
     try:
-        w, s = float(bb["minX"]), float(bb["minY"])
-        e, n = float(bb["maxX"]), float(bb["maxY"])
+        return float(bb["minX"]), float(bb["minY"]), float(bb["maxX"]), float(bb["maxY"])
     except (KeyError, ValueError, TypeError):
         return None
-    return f"SRID=4326;POLYGON(({w} {s},{e} {s},{e} {n},{w} {n},{w} {s}))"
 
 
 def _publication_year(item: dict[str, object]) -> int | None:
