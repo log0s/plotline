@@ -264,6 +264,8 @@ their scene".
   `?cog=N` from the shortened list. The tile proxy numbers from the stored
   list. After a dropped tile, the later ones are off by one.
 
+**Resolved (TM-7):** `e369056`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. The list keeps one entry per stored tile, `null` where one could not be signed.
+
 ## Check by eye after the deploy
 
 *Later (2026-12-26): both steps were done by the owner, on three sources, and read as described. See the top of this file.*

@@ -249,11 +249,15 @@ The record names one sentence. There are three:
 
 The live text is a database row, so Ryan's `UPDATE` is needed as well as the code change. `scripts/featured_naip_copy_2026-08-13.sql` was the tool for this kind of edit, but it joins `imagery_snapshots`, which migration `0019` dropped. Delete it in this batch. T6's check below replaces its first step.
 
+**Resolved:** `0e53907` (the three sentences) and `eab2b5f` (the script deleted), 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. *The `UPDATE` is written in `../2026-12-run-truth/REPORT.md` and has not run. It covers 2 rows: the script's own second step had never run in production, so Stapleton's "2003" sentence is still live.*
+
 ### Batch 3: "declined 0%" (L12-sub)
 
 `demographics.py:271` picks "grew" only when the rounded percentage is above zero. A population that grew 0.4% is described as "declined 0%". `demographics.py:286` does the same for home values: "fell 0%". The record names only the first, at an old line number.
 
 Fix: say "held steady" when the rounded change is zero, at both sites.
+
+**Resolved:** `92b13ba`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed.
 
 ### Batch 4: a city accepted as a parcel (AA4)
 

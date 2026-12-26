@@ -357,6 +357,10 @@ one and this batch did not scope it: widen the pin to `*.sql` and then decide
 what to do with the file (delete a finished one-off, or annotate it), versus
 leave the pin at `*.py` and annotate. Recorded as STATUS.md **NORM-40**.
 
+**Resolved:** `eab2b5f`, 2026-12-26. Committed on branch `batch-7a-run-truth`,
+not merged, not pushed, not deployed. The file is deleted and the pin walks
+`*.sql` too.
+
 ### F-DROP-2 — the standby worker was verified by label only
 
 `e7845415f57728` is `stopped`, so `/proc` could not be read and this session

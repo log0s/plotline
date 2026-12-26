@@ -389,13 +389,23 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 
 **NV-08. A small backfill hides a finished page. Confirmed with a correction.** Opening a link is mostly safe, because data loads before the trigger answers. Searching for the address is not: `POST /geocode` returns the backfill's id. In a page test, a failed Landsat-only backfill on a healthy parcel gave "Timeline failed" and never requested demographics or events. Fix: return the full run's id.
 
+**Resolved:** `b8b149d` and `b09e8d0`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. The search and the trigger answer with the parcel's newest finished full run whenever it has one. *The second commit covers two cases this entry does not name: a full-scope backfill, and a full run already in flight over a finished one.*
+
 **NV-09. Everything failed, recorded as `partial`.** `aggregate_request_status` on five failed sources and one skipped returns `partial`. Only `failed` gets a fresh run straight away. A `partial` one is reused, and the gaps wait for the six-hour backfill. Y1 settled that "skipped is not a failure" and did not consider this case. No test covers it. Local occurrence: none.
+
+**Resolved:** `772ca60`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. Skipped tasks are left out of the count.
 
 **NV-10. Missing pictures with no notice.** Rows that cannot be signed are dropped and the response is still 200. O1 chose to omit them, and no record considers telling the client. If all rows drop, the page says the place has no imagery. That breaks the project's own rule that "failed" and "zero" differ. Fix: return 503 when nothing could be signed, and a flag when some could not.
 
+**Resolved:** `df43265`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. 503 when rows exist and none is left to list; otherwise 200 with `withheld`. *Landsat and topo rows need no signature at list time, so a dead signer still lists them. The page reads neither the status nor the count yet: batch 8.*
+
 **NV-11. A failed source that is never retried.** If saving fails, the rollback also discards the per-year ledger rows. The retry logic reads only those rows for imagery, so nothing asks again. The code accepts that loss on purpose because "the next run redoes it" (`timeline.py:742-749`), but nothing schedules a next run. Y2 fixed the same symptom on the search path only. Local occurrence since the ledger began (2026-08-28): none.
 
+**Resolved:** `0eba405`, 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. The trigger reads the failed task row. *The ledger still holds no row for a failed save (STATUS.md RT-4).*
+
 **NV-12. One topo failure, then a re-run every six hours.** A failed search writes the whole-source key `*`. A success writes only decades, so `*` stays failed, and `failed` has no retry limit. Each visit after the cooldown starts another run. Local occurrence: 0 failed `*` rows.
+
+**Resolved:** `f293473` (a success records `*` as `ok`) and `9f99126` (three failed runs in a row is the limit), 2026-12-26. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. *"Local occurrence: 0" no longer describes production: 14 parcels on this date. The fix rewrites no stored row; each is replaced by the parcel's next topo run on the new worker.*
 
 **NV-13. Stranded work blocks new searches.** The janitor runs only when the worker boots (`celery_app.py:116`), and the limit of 30 counts stranded rows of any age. Thirty of them would refuse every new address. PB-1 below creates them.
 - **This also corrects the backlog review's accept for SL-5.** It says the janitor makes a lost message visible "after 45 minutes". It does so only at the next worker boot, or when someone revisits that parcel.
@@ -417,6 +427,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 *Later (2026-12-26): deployed as `e6ebe59`. The `UPDATE` ran at 04:01:00Z under the owner's one-time authorization: 72 rows expected, 72 changed, 0 left.*
 
 **NV-22. A county renumbering described as a boundary change.** The sweep could not settle this without upstream calls. The repo already has the answer: `census.py:160-170` and the Racebrook report record that Connecticut's `09009157100` became `09170157100`, the same tract. Given that series, the code says "before the 2023 tract boundary change" and leaves 2023 out. No local parcel is in Connecticut.
+
+**Resolved:** `299d5e5`, 2026-12-26, for the sentences. Committed on branch `batch-7a-run-truth`, not merged, not pushed, not deployed. *The charts still compare whole FIPS codes (`chart-constants.ts:36`): STATUS.md RT-5, batch 8.*
 
 **NV-23. An outage described as a typo.**
 - (a) When the Census geocoder is down and the coordinates were not served by autocomplete, the user gets "check the spelling" instead of the outage message. The example chips always take this path.
