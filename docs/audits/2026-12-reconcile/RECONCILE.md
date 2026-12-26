@@ -378,7 +378,7 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 
 **NV-07. Cached tiles outlive the scene they came from.** A replaced scene keeps its id. The server keeps the old file address for up to 300 s and the old Landsat item for up to an hour. Browsers keep old tiles for 24 hours, marked `immutable`. So the new date appears over the old picture. Nothing clears these caches. **Land it before NV-05 and R1**, whose requeues replace many scenes at once.
 
-**Resolved:** `efb7d96` (API) and `6da6ebd` (page), 2026-12-26. Committed on branch `batch-4-tiles`, not merged, not pushed, not deployed. The scene's key is in the tile address, in both cache keys, and in the URL that keys Titiler's item cache, a third cache this paragraph does not name. Thumbnails do not have the fault. Report: `../2026-12-tiles-match-scene/REPORT.md`.
+**Resolved:** `efb7d96` (API) and `6da6ebd` (page), 2026-12-26. Committed on branch `batch-4-tiles`, not merged, not pushed, not deployed. The scene's key is in the tile address, in both cache keys, and in the URL that keys Titiler's item cache, a third cache this paragraph does not name. Thumbnails do not have the fault. Report: `../2026-12-tiles-match-scene/REPORT.md`. *Later (2026-12-26): merged and deployed as `3a2ba2c`, API built 07:45:41Z; seen working in production by the owner, 07:50Z to 07:53Z (STATUS.md, "Tiles match their scene").*
 
 **NV-08. A small backfill hides a finished page. Confirmed with a correction.** Opening a link is mostly safe, because data loads before the trigger answers. Searching for the address is not: `POST /geocode` returns the backfill's id. In a page test, a failed Landsat-only backfill on a healthy parcel gave "Timeline failed" and never requested demographics or events. Fix: return the full run's id.
 
@@ -538,6 +538,8 @@ Three other points were considered and are not findings: idleness counts from th
 9. **False wording.** `demographics.py`, `seed_featured.py`, `README.md`, one production `UPDATE`. Delete the old `.sql` script here (NORM-40).
 10. **Deploys that do not happen.** `deploy.yml`, `test_workflow_pins.py`. The sweep adds one fact to Z7: the requeue scripts' `--require-sha` check also asks only the API, so it passes while the worker is stale.
 11. **Limit on tiles and lists.** `imagery.py` (API). This reverses a recorded accept (SEC-6), so it is Ryan's decision. Use the fail-open limiter, with a limit well above one busy map session.
+
+*Later (2026-12-26), from batch 4, by the owner. Batches 5 and 6: batch 4 is deployed (`3a2ba2c`), so they no longer wait on it; after their requeue the featured previews are rendered again (STATUS.md TM-5); and if their steps use `remove_uncovered_snapshots.py`, its delete on stale evidence is theirs (TM-6). Batch 7 takes TM-7, the `?cog=N` shift after a dropped mosaic tile. Batch 8 takes TM-1, TM-2 and TM-4.*
 
 ## STATUS.md rows, ready to apply
 

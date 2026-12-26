@@ -1366,6 +1366,8 @@ scene a row serves and not on the row: Redis `stac:{scene_key}`, and
 address whose `?scene=` names the scene it shows; any other address is
 answered `no-cache`. `../2026-12-tiles-match-scene/REPORT.md`.*
 
+*Later, same day: deployed as `3a2ba2c`.*
+
 **Redis (all keys, verified by enumerating every `get`/`set`/`setex` call in
 `backend/app`):**
 

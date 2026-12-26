@@ -6,6 +6,29 @@ file. **Committed, not merged, not pushed, not deployed.** Production was not
 read and nothing was written to it. Until the API commit is deployed,
 production has the fault as NV-07 describes it.
 
+*Later (2026-12-26): merged to `main` by fast-forward, pushed and **deployed as
+`3a2ba2c`**. The owner's readings, from a browser, 07:50Z to 07:53Z:*
+
+- *`/api/v1/health`: `3a2ba2c`, built 07:45:41Z, status ok.*
+- *Parcel `1a67b7ae` (Stapleton): the imagery list returns 69 snapshots, and
+  all 69 carry a 16-hex `scene_key`.*
+- *Tiles, one each for NAIP (2023-09-25), Landsat (2026-10-16) and topo
+  (1890): with the right `scene`, 200 and `public, max-age=86400, immutable`;
+  with no `scene`, 200 and `no-cache`. NAIP with a wrong `scene`: 200 and
+  `no-cache`.*
+- *The live page `/explore/1a67b7ae…`: 42 tile requests, all 42 with
+  `?scene=`. So the page half is live too.*
+
+*This session's reading, read-only: `fly image show -a plotline-worker` at
+07:52Z gives `GH_SHA=3a2ba2c` on both machines (`857274c1e0ee68`,
+`e7845415f57728`). No scene was replaced in production to watch the
+caches turn over; the readings show the addresses and headers, which is what
+the fix changes.*
+
+*The owner's calls, 2026-12-26: the hash key and "answered, not refused" stand. TM-1, TM-2 and TM-4 go to batch 8. TM-3 is accepted. TM-5 becomes a re-render step after the batch 5 and 6 requeue. TM-6 goes to batches 5 and 6 if their steps use that script. TM-7 goes to batch 7.*
+
+*What follows is as first committed, except the notes marked "Later".*
+
 ## The short version
 
 1. **Tiles.** Fixed. The list hands out a `scene_key` for each row. The page
@@ -243,6 +266,8 @@ their scene".
 
 ## Check by eye after the deploy
 
+*Later (2026-12-26): both steps were done by the owner, on three sources, and read as described. See the top of this file.*
+
 1. Open any parcel on plotline.land with the Network tab open and pick an
    aerial year. Each tile request should end in `?scene=` and 16 hex digits
    (`?cog=1&scene=…` on a mosaic), and answer
@@ -255,6 +280,8 @@ their scene".
    It should print `no-cache`. That is the path an older page takes.
 
 ## Deviations
+
+*Later (2026-12-26), by the owner: 1 and 3 stand.*
 
 1. **The identity is a hash of the rendered files, not the scene id.** The
    reconcile says "put the scene id in". The scene id alone misses a mosaic
