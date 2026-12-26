@@ -253,12 +253,14 @@ export default function ExplorePage() {
   const parcel = parcelQuery.data ?? null;
   const parcelProblem = parcelQuery.failureReason;
 
-  // Only a 404 is "not found". A failed load says what failed, from its
-  // first failure, and can be tried again once the automatic tries are spent
-  // (NV-31).
+  // "Not found" is a 404, or the 422 an id that is not a UUID gets: neither
+  // can be asked again to any purpose (ES-7). Every other failed load says
+  // what failed, from its first failure, and can be tried again once the
+  // automatic tries are spent (NV-31).
   if (parcelProblem && !parcel) {
     const notFound =
-      parcelProblem instanceof ApiRequestError && parcelProblem.status === 404;
+      parcelProblem instanceof ApiRequestError &&
+      [404, 422].includes(parcelProblem.status);
     return (
       <div className="flex flex-col items-center justify-center min-h-dvh px-4">
         <h2 className="text-2xl font-bold text-white mb-4">

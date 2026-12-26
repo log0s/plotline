@@ -726,6 +726,37 @@ describe("nothing found is said only of an answer (NV-31)", () => {
       expect(pressed()).toEqual([named(NAIP_NEW)]);
     });
 
+    // STATUS.md ES-7. An id that is not a UUID is answered 422, in FastAPI's
+    // list form. It is as much "no such parcel" as a 404, and asking again
+    // cannot change it.
+    it('calls a malformed id "Parcel not found" too, and offers no retry', async () => {
+      const malformed = json(
+        {
+          detail: [
+            {
+              type: "uuid_parsing",
+              loc: ["path", "parcel_id"],
+              msg: "Input should be a valid UUID, invalid character: found `n` at 1",
+              input: "not-a-uuid",
+            },
+          ],
+        },
+        { status: 422 },
+      );
+      api.on("GET", "/parcels/not-a-uuid", malformed);
+      api.on("GET", "/parcels/not-a-uuid/imagery", malformed);
+
+      openApp(["/explore/not-a-uuid"]);
+      await pass(60_000);
+
+      expect(heading("Parcel not found")).toBeInTheDocument();
+      expect(heading("Could not load this location")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Try again" }),
+      ).not.toBeInTheDocument();
+      expect(api.sent("GET", "/parcels/not-a-uuid")).toHaveLength(1);
+    });
+
     it('calls a 404 "Parcel not found" and asks once', async () => {
       api.on("GET", `/parcels/${PARCEL}`, refusal(404, "Parcel not found"));
       api.on("GET", IMAGERY, refusal(404, "Parcel not found"));

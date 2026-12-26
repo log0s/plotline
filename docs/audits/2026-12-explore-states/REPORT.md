@@ -480,6 +480,9 @@ All in STATUS.md, section "Explore page states".
 | ES-6 | With the map focused, an arrow key pans the map and changes the snapshot. Low. |
 | ES-7 | A malformed parcel id (a 422) reads "Could not load this location" with a "Try again" that cannot help. Low. |
 
+*Later (2026-12-26): ES-1 and ES-7 are fixed on this branch by the owner's
+call, and ES-5 is accepted by the owner. See "After the owner's calls".*
+
 Also recorded in their own rows, not as new ones:
 
 - While a run is processing, a task that already ended `partial` shows a
@@ -533,4 +536,22 @@ merged, not pushed, not deployed.
   read and goes straight to the control when it cannot; "offers the try at
   once when it cannot read the wait" still pins the second case. Until the
   API is deployed, production is that second case.
+
+### 2. ES-7: a malformed id is "Parcel not found"
+
+- **The call:** a parcel GET answered 404 or 422 reads as not found, with no
+  retry control. This batch had made that case worse.
+- **At the branch head before the fix:** `/explore/not-a-uuid` read "Could
+  not load this location", printed the validation message, and showed "Try
+  again".
+- **Changed:** one condition in `ExplorePage.tsx`: a 404 or a 422 on the
+  parcel is "Parcel not found", and that screen has no retry control. The
+  422 was already not asked again automatically.
+- **Test:** "calls a malformed id "Parcel not found" too, and offers no
+  retry", with the 422 in the list form FastAPI sends.
+- **Delete the fix:** with only a 404 counted, that test fails. With a 500
+  counted as well, "does not call a failed load "not found", and can be
+  tried again" fails, so the line is pinned from both sides.
+- **For the production check list:** `/explore/not-a-uuid` reads "Parcel not
+  found", after one `GET /parcels/not-a-uuid`.
 
