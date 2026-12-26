@@ -12,13 +12,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LANDSAT,
   NAIP_NEW,
+  NAIP_OLD,
   NEW_RUN,
   OTHER_PARCEL,
   OTHER_ROWS,
   OTHER_RUN,
   PARCEL,
   RUN,
+  RUN_ABOVE,
   TOPO,
+  imageryList,
   openApp,
   pass,
   run,
@@ -29,6 +32,7 @@ import {
 import { held, json, refusal, type FakeApi } from "../test/fakeApi";
 import { SOURCE_LABELS } from "../constants";
 import type { ImagerySnapshot } from "../types";
+import { geocodeStapleton } from "../test/fixtures/geocode-stapleton";
 import { shownTiles } from "../test/maplibreStub";
 
 vi.mock("maplibre-gl", () => import("../test/maplibreStub"));
@@ -62,6 +66,7 @@ const tilesOf = (row: { id: string; scene_key: string | null }) =>
   `/api/v1/imagery/${row.id}/tiles/{z}/{x}/{y}?scene=${row.scene_key}`;
 
 const TRIGGER = `/parcels/${PARCEL}/timeline`;
+const IMAGERY = `/parcels/${PARCEL}/imagery`;
 const DEMOGRAPHICS = `/parcels/${PARCEL}/demographics`;
 const EVENTS = `/parcels/${PARCEL}/events`;
 const status = (id: string) => `/timeline-requests/${id}`;
@@ -330,5 +335,189 @@ describe("a first run that failed (NV-28)", () => {
     await pass(5000);
 
     expect(api.sent("POST", TRIGGER)).toHaveLength(1);
+  });
+});
+
+// STATUS.md RT-1. The search and the trigger answer with the parcel's
+// finished run, so the page shows everything that run serves and stops
+// looking. A backfill or a heal running above it then lands rows no open
+// page ever asks for. The API names that run in `refresh_request_id`.
+describe("a run in flight above the finished one (RT-1)", () => {
+  const before = [LANDSAT, NAIP_OLD, NAIP_NEW];
+  const after = [TOPO, ...before];
+  /** How many times the page has asked for the list and the two records. */
+  const asked = () => [api.sent("GET", IMAGERY).length, ...recordsAsked()];
+  const polls = () => api.sent("GET", status(RUN_ABOVE)).length;
+  const loading = () => screen.queryAllByRole("status", { name: /^Loading/ });
+
+  function stubRunAbove() {
+    stubFinishedParcel(api, { snapshots: before });
+    api.on(
+      "POST",
+      TRIGGER,
+      json(
+        { timeline_request_id: RUN, refresh_request_id: RUN_ABOVE },
+        { status: 202 },
+      ),
+    );
+    api.on("GET", status(RUN_ABOVE), json(run(RUN_ABOVE, "processing")));
+  }
+
+  function endRunAbove(as: "complete" | "partial" | "failed") {
+    api.on("GET", IMAGERY, json(imageryList(after)));
+    api.on("GET", status(RUN_ABOVE), json(run(RUN_ABOVE, as)));
+  }
+
+  async function openOnRunAbove() {
+    stubRunAbove();
+    const app = openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(3000);
+    return app;
+  }
+
+  it("polls it, and asks for nothing else while it runs", async () => {
+    await openOnRunAbove();
+    const settled = asked();
+    const polled = polls();
+
+    await pass(20_000);
+
+    expect(polls()).toBeGreaterThan(polled + 5);
+    expect(asked()).toEqual(settled);
+    expect(loading()).toEqual([]);
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+  });
+
+  it.each(["complete", "partial"] as const)(
+    "asks for the list and the records once when it ends %s",
+    async (end) => {
+      await openOnRunAbove();
+      const settled = asked();
+
+      endRunAbove(end);
+      await pass(5000);
+
+      expect(asked()).toEqual(settled.map((n) => n + 1));
+      expect(card(TOPO)).toBeInTheDocument();
+
+      const polled = polls();
+      await pass(60_000);
+      expect(asked()).toEqual(settled.map((n) => n + 1));
+      expect(polls()).toBe(polled);
+    },
+  );
+
+  it("covers nothing it already shows while it asks again", async () => {
+    await openOnRunAbove();
+    api.on("GET", IMAGERY, held().reply);
+    api.on("GET", DEMOGRAPHICS, held().reply);
+    api.on("GET", EVENTS, held().reply);
+
+    api.on("GET", status(RUN_ABOVE), json(run(RUN_ABOVE, "complete")));
+    await pass(5000);
+
+    expect(recordsAsked()).toEqual([2, 2]);
+    expect(loading()).toEqual([]);
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+  });
+
+  it("asks once when it fails, and says nothing", async () => {
+    await openOnRunAbove();
+    const settled = asked();
+
+    endRunAbove("failed");
+    await pass(5000);
+
+    expect(asked()).toEqual(settled.map((n) => n + 1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(loading()).toEqual([]);
+    expect(card(TOPO)).toBeInTheDocument();
+  });
+
+  it("follows the one the search names", async () => {
+    stubFinishedParcel(api);
+    stubFinishedParcel(api, {
+      parcelId: OTHER_PARCEL,
+      runId: OTHER_RUN,
+      snapshots: OTHER_ROWS,
+    });
+    api.on("GET", "/geocode/autocomplete", json([]));
+    api.on(
+      "POST",
+      "/geocode",
+      json({
+        ...geocodeStapleton,
+        parcel_id: OTHER_PARCEL,
+        timeline_request_id: OTHER_RUN,
+        refresh_request_id: RUN_ABOVE,
+      }),
+    );
+    api.on(
+      "GET",
+      status(RUN_ABOVE),
+      json(run(RUN_ABOVE, "processing", { parcel_id: OTHER_PARCEL })),
+    );
+    const app = openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(1000);
+
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: geocodeStapleton.address } });
+    fireEvent.submit(box);
+    await pass(5000);
+
+    expect(app.router.state.location.pathname).toBe(`/explore/${OTHER_PARCEL}`);
+    expect(polls()).toBeGreaterThan(0);
+    expect(api.sent("POST", `/parcels/${OTHER_PARCEL}/timeline`)).toEqual([]);
+  });
+
+  // The poll for the run above is new in this batch, and no new poll may
+  // run for as long as the tab is open.
+  it("stops asking about it when its status cannot be read", async () => {
+    stubRunAbove();
+    api.on("GET", status(RUN_ABOVE), refusal(500, "Internal Server Error"));
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+
+    await pass(5 * 60_000);
+    const polled = polls();
+    await pass(10 * 60_000);
+
+    expect(polled).toBeGreaterThan(0);
+    expect(polls()).toBe(polled);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("stops asking about one that never ends", async () => {
+    await openOnRunAbove();
+
+    await pass(50 * 60_000);
+    const polled = polls();
+    await pass(10 * 60_000);
+
+    expect(polls()).toBe(polled);
+  });
+
+  // The page and the API deploy at different times.
+  it("works against an API that does not send the field", async () => {
+    stubFinishedParcel(api);
+    api.on(
+      "POST",
+      TRIGGER,
+      json({ timeline_request_id: RUN }, { status: 202 }),
+    );
+
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(5000);
+
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+    expect(recordsAsked()).toEqual([1, 1]);
+    expect(
+      api.requests
+        .filter((r) => r.path.startsWith("/timeline-requests/"))
+        .every((r) => r.path === status(RUN)),
+    ).toBe(true);
   });
 });

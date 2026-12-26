@@ -24,11 +24,12 @@ import { useIsMobile } from "../hooks/useMediaQuery";
 import {
   useImageryQuery,
   useParcelQuery,
+  useRunAboveQuery,
   useTimelineRequestQuery,
   useTriggerTimelineMutation,
 } from "../hooks/queries";
 import { useAppStore } from "../store";
-import type { ImagerySnapshot } from "../types";
+import type { ImagerySnapshot, TriggerTimelineResponse } from "../types";
 import {
   isTimelineDelivered,
   isTimelineTerminal,
@@ -44,15 +45,23 @@ export default function ExplorePage() {
   const isMobile = useIsMobile();
   const sheetY = useMotionValue(9999);
 
-  // Timeline request ID is ephemeral (per parcel load). It comes from either:
-  //   (a) a fresh geocode navigation: location.state.timelineRequestId
-  //   (b) a deep-link trigger when imagery is empty (local state below)
-  const navTimelineRequestId =
-    (location.state as { timelineRequestId?: string | null } | null)
-      ?.timelineRequestId ?? null;
-  const [triggeredRequestId, setTriggeredRequestId] = useState<string | null>(
+  // The run the page follows comes from either:
+  //   (a) a search: the geocode answer, carried in history state
+  //   (b) the trigger this page sent, when it arrived without one
+  // Either answer can also name a run in flight above that one (RT-1).
+  const nav = location.state as {
+    timelineRequestId?: string | null;
+    refreshRequestId?: string | null;
+  } | null;
+  const navTimelineRequestId = nav?.timelineRequestId ?? null;
+  const [triggered, setTriggered] = useState<TriggerTimelineResponse | null>(
     null,
   );
+  const triggeredRequestId = triggered?.timeline_request_id ?? null;
+  // `?? null`: an API older than the field does not send it.
+  const refreshRequestId = triggered
+    ? (triggered.refresh_request_id ?? null)
+    : (nav?.refreshRequestId ?? null);
   const [triggerError, setTriggerError] = useState<string | null>(null);
   const [runWasInFlight, setRunWasInFlight] = useState(false);
 
@@ -101,7 +110,7 @@ export default function ExplorePage() {
     triggeredForRef.current = null;
     snapParamApplied.current = false;
     setRunWasInFlight(false);
-    setTriggeredRequestId(null);
+    setTriggered(null);
     setTriggerError(null);
     useAppStore.getState().reset();
   }, [parcelId]);
@@ -119,7 +128,7 @@ export default function ExplorePage() {
     if (imageryQuery.isLoading || !imageryQuery.data) return;
     triggeredForRef.current = parcelId;
     triggerTimelineMutation.mutate(parcelId, {
-      onSuccess: (data) => setTriggeredRequestId(data.timeline_request_id),
+      onSuccess: setTriggered,
       onError: (err) => setTriggerError(err.message),
     });
   }, [
@@ -157,6 +166,19 @@ export default function ExplorePage() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when status transitions, not on every refetch identity change
   }, [runStatus]);
+
+  // A run in flight above the finished one: a backfill, a heal. The page
+  // already shows everything the finished run serves, so nothing waits on
+  // this one and nothing is drawn for it. When it ends, however it ends, the
+  // list and the records are asked for again, once (RT-1). Queries that hold
+  // an answer keep showing it while they ask.
+  const runAboveStatus = useRunAboveQuery(refreshRequestId).data?.status;
+  useEffect(() => {
+    if (!refreshRequestId || !isTimelineTerminal(runAboveStatus)) return;
+    void imageryQuery.refetch();
+    reloadRecords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the run above changes state, not when a refetch changes the query's identity
+  }, [refreshRequestId, runAboveStatus]);
 
   const snapshots = useMemo(() => imageryQuery.data ?? [], [imageryQuery.data]);
 
