@@ -27,16 +27,15 @@ export async function getParcel(
   return handleResponse<ParcelResponse>(response);
 }
 
+/**
+ * Rejects on any failure, including our own 429. Returning [] here made an
+ * outage and "no address matches" the same empty dropdown (N4, L8).
+ */
 export async function fetchAutocompleteSuggestions(
   query: string,
 ): Promise<AutocompleteSuggestion[]> {
-  try {
-    const response = await apiFetch(
-      `${BASE_URL}/geocode/autocomplete?q=${encodeURIComponent(query)}`,
-    );
-    if (!response.ok) return [];
-    return response.json() as Promise<AutocompleteSuggestion[]>;
-  } catch {
-    return [];
-  }
+  const response = await apiFetch(
+    `${BASE_URL}/geocode/autocomplete?q=${encodeURIComponent(query)}`,
+  );
+  return handleResponse<AutocompleteSuggestion[]>(response);
 }

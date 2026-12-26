@@ -466,6 +466,81 @@ def test_served_coordinates_from_before_the_house_rule_are_not_read() -> None:
     assert not key.startswith("served-coords:")
 
 
+def _raise_connect_error(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        pytest.param(_raise_connect_error, id="network error"),
+        pytest.param(lambda request: httpx.Response(503), id="bad status"),
+        pytest.param(lambda request: httpx.Response(429), id="throttled by Photon"),
+        pytest.param(
+            lambda request: httpx.Response(200, text="<html>maintenance</html>"),
+            id="200 with a non-JSON body",
+        ),
+        pytest.param(lambda request: httpx.Response(200, json=[]), id="JSON that is not an object"),
+        pytest.param(
+            lambda request: httpx.Response(200, json={"message": "error"}), id="no features"
+        ),
+        pytest.param(
+            lambda request: httpx.Response(200, json={"features": [{"properties": None}]}),
+            id="a feature with no properties",
+        ),
+    ],
+)
+def test_autocomplete_photon_failure_is_a_502_not_an_empty_list(
+    client: TestClient, handler: Callable[[httpx.Request], httpx.Response]
+) -> None:
+    """An outage and "no address matches" were the same empty list (N4), and a
+    non-JSON 200 was a raw 500 (NEW-1). A failure is also never cached."""
+    redis = _empty_redis()
+    with _photon(handler), patch("app.api.v1.geocode.get_redis", return_value=redis):
+        response = client.get("/api/v1/geocode/autocomplete", params={"q": "1437 bannock"})
+
+    assert response.status_code == 502
+    assert "unavailable" in response.json()["detail"]
+    redis.set.assert_not_called()
+
+
+def test_autocomplete_no_match_is_still_an_empty_list(client: TestClient) -> None:
+    """The other state: Photon answered, and nothing matched."""
+    redis = _empty_redis()
+    with (
+        _photon(lambda request: httpx.Response(200, json={"features": []})),
+        patch("app.api.v1.geocode.get_redis", return_value=redis),
+    ):
+        response = client.get("/api/v1/geocode/autocomplete", params={"q": "zzzz qqqq"})
+
+    assert response.status_code == 200
+    assert response.json() == []
+    redis.set.assert_called_once()
+
+
+def test_autocomplete_keeps_redis_off_the_event_loop(client: TestClient) -> None:
+    """The Redis client is synchronous. On the loop, a slow Redis stalled every
+    other request this process was serving (M5)."""
+    import threading
+
+    threads: dict[str, int] = {}
+
+    def photon(request: httpx.Request) -> httpx.Response:
+        threads["loop"] = threading.get_ident()
+        return httpx.Response(200, json=_PHOTON_MIXED)
+
+    redis = MagicMock()
+    redis.get.side_effect = lambda key: threads.__setitem__("read", threading.get_ident())
+    redis.set.side_effect = lambda *a, **kw: threads.__setitem__("write", threading.get_ident())
+
+    with _photon(photon), patch("app.api.v1.geocode.get_redis", return_value=redis):
+        response = client.get("/api/v1/geocode/autocomplete", params={"q": "south lemay"})
+
+    assert response.status_code == 200
+    assert threads["read"] != threads["loop"]
+    assert threads["write"] != threads["loop"]
+
+
 def test_geocode_503s_when_admission_is_refused(client: TestClient) -> None:
     from app.services.admission import AdmissionRefused
 

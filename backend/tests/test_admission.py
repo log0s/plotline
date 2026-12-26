@@ -301,9 +301,13 @@ def test_geocode_fails_closed_when_redis_is_down(client: TestClient) -> None:
 
 
 def test_autocomplete_fails_open_when_redis_is_down(client: TestClient) -> None:
+    """Redis is the limiter and the cache, and neither may take suggestions
+    down with it. Photon answers here: a Photon failure is a 502 (N4)."""
     import httpx
     from redis.exceptions import RedisError
 
+    real_client = httpx.AsyncClient
+    photon = httpx.MockTransport(lambda request: httpx.Response(200, json={"features": []}))
     redis = MagicMock()
     redis.pipeline = MagicMock(side_effect=RedisError("down"))
     with (
@@ -311,7 +315,7 @@ def test_autocomplete_fails_open_when_redis_is_down(client: TestClient) -> None:
         patch("app.api.v1.geocode.get_redis", side_effect=RedisError("down")),
         patch(
             "app.api.v1.geocode.httpx.AsyncClient",
-            side_effect=httpx.ConnectError("offline"),
+            lambda **kwargs: real_client(transport=photon, **kwargs),
         ),
     ):
         resp = _limited_client(client).get("/api/v1/geocode/autocomplete?q=1600+Penn")

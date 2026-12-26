@@ -47,6 +47,7 @@ export function SearchBar({ onSearch, isLoading, error }: SearchBarProps) {
   const {
     suggestions,
     setQuery,
+    error: suggestionsError,
     clear: clearSuggestions,
   } = useAddressAutocomplete();
 
@@ -352,6 +353,14 @@ export function SearchBar({ onSearch, isLoading, error }: SearchBarProps) {
           </motion.p>
         )}
       </AnimatePresence>
+
+      {/* Autocomplete is down. Search still works, so this is a note and not
+          an error, and it yields to a geocode error. */}
+      {suggestionsError && !error && (
+        <p role="status" className="mt-3 text-sm text-slate-400 text-center">
+          {suggestionsError}
+        </p>
+      )}
 
       {/* Example chips */}
       {!isLoading && (

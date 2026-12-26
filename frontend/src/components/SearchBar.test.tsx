@@ -156,3 +156,41 @@ describe("SearchBar suggestion pick (NV-23)", () => {
     expect(input.value).toBe(suggestion.display_name);
   });
 });
+
+// N4 / L8. The dropdown was simply empty when autocomplete failed, which is
+// also what an address with no matches looks like.
+describe("SearchBar autocomplete failure (N4)", () => {
+  it("says suggestions are unavailable and leaves search usable", async () => {
+    vi.mocked(fetchAutocompleteSuggestions).mockRejectedValue(
+      new Error("HTTP 502"),
+    );
+
+    const { input } = await renderLanding();
+    await actAsync(() => {
+      fireEvent.change(input, { target: { value: "1437 Bannock" } });
+    });
+
+    await screen.findByText(
+      "Suggestions are unavailable. You can still type the full address.",
+    );
+    expect(input.disabled).toBe(false);
+    expect(screen.getByLabelText<HTMLButtonElement>("Search").disabled).toBe(
+      false,
+    );
+  });
+
+  it("says nothing when there are simply no matches", async () => {
+    vi.mocked(fetchAutocompleteSuggestions).mockResolvedValue([]);
+
+    const { input } = await renderLanding();
+    await actAsync(() => {
+      fireEvent.change(input, { target: { value: "1437 Bannock" } });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(fetchAutocompleteSuggestions).toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

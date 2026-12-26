@@ -26,7 +26,7 @@ vi.mock("../api/demographics", () => ({ getDemographics: vi.fn() }));
 vi.mock("../api/events", () => ({ getPropertyEvents: vi.fn() }));
 
 const ADDRESS = "8340 Northfield Blvd, Denver, CO 80238";
-const AUTOCOMPLETE_DEBOUNCE_MS = 150;
+const AUTOCOMPLETE_DEBOUNCE_MS = 300;
 
 /**
  * fireEvent inside act(), plus a microtask flush so React commits before the

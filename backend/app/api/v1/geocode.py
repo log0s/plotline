@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,33 +36,50 @@ _US_BBOX = "-125.0,24.0,-66.0,50.0"
 _AUTOCOMPLETE_CACHE_TTL = 300  # 5 minutes
 
 
-@router.get(
-    "/geocode/autocomplete",
-    response_model=list[AutocompleteSuggestion],
-    summary="Address autocomplete suggestions",
-    description=(
-        "Returns address suggestions for typeahead search, powered by "
-        "Photon (OSM). Results are bounded to the continental US."
-    ),
-    dependencies=[Depends(RateLimit(times=60, seconds=60))],
+_PHOTON_UNAVAILABLE = (
+    "Address suggestions are currently unavailable. You can still type the full address."
 )
-async def autocomplete(
-    q: str = Query(..., min_length=3, max_length=200, description="Partial address query"),
-    settings: Settings = Depends(get_settings),
-) -> list[AutocompleteSuggestion]:
-    """Proxy Photon geocoder for US address autocomplete."""
-    # "house" was added with AA4: a list cached before it can hold a street
-    # or a town, and must not be served after it.
-    cache_key = f"autocomplete:house:{q.lower().strip()}"
 
-    # Check Redis cache
+# What reading a decoded Photon body raises when it is not shaped the way
+# Photon documents. pydantic's ValidationError is a ValueError.
+_PHOTON_SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+
+
+def _photon_unavailable(reason: str, **extra: object) -> HTTPException:
+    """A Photon failure, as a 502 the client can tell from "no matches" (N4)."""
+    logger.warning("Photon unavailable", extra={"reason": reason, **extra})
+    return HTTPException(status_code=502, detail=_PHOTON_UNAVAILABLE)
+
+
+def _cached_suggestions(cache_key: str) -> list[AutocompleteSuggestion] | None:
     try:
         cached = get_redis().get(cache_key)
-        if cached is not None:
-            return [AutocompleteSuggestion(**s) for s in json.loads(cached)]
     except (RedisError, OSError) as exc:
         logger.debug("Autocomplete cache read failed: %s", exc)
+        return None
+    if cached is None:
+        return None
+    return [AutocompleteSuggestion(**s) for s in json.loads(cached)]
 
+
+def _store_suggestions(cache_key: str, results: list[AutocompleteSuggestion]) -> None:
+    """Cache results, and record the coordinates as served so POST /geocode
+    can accept them back (geocoder.remember_served_coordinates)."""
+    try:
+        get_redis().set(
+            cache_key,
+            json.dumps([s.model_dump() for s in results]),
+            ex=_AUTOCOMPLETE_CACHE_TTL,
+        )
+        geocoder_service.remember_served_coordinates(
+            get_redis(), [(s.lat, s.lon, s.display_name) for s in results]
+        )
+    except (RedisError, OSError) as exc:
+        logger.debug("Autocomplete cache write failed: %s", exc)
+
+
+async def _photon_features(q: str) -> list[dict[str, Any]]:
+    """Photon's features for a query. Every failure is a 502, never an empty list."""
     try:
         async with httpx.AsyncClient(
             timeout=3,
@@ -78,15 +96,23 @@ async def autocomplete(
             )
             resp.raise_for_status()
     except httpx.RequestError as exc:
-        logger.warning("Photon request failed", exc_info=exc)
-        return []
+        raise _photon_unavailable("request failed", error=type(exc).__name__) from exc
     except httpx.HTTPStatusError as exc:
-        logger.warning("Photon returned %s", exc.response.status_code)
-        return []
+        raise _photon_unavailable("bad status", status=exc.response.status_code) from exc
 
+    try:
+        features = resp.json()["features"]
+    except _PHOTON_SHAPE_ERRORS as exc:
+        raise _photon_unavailable("body is not a feature collection") from exc
+    if not isinstance(features, list):
+        raise _photon_unavailable("features is not a list")
+    return features
+
+
+def _suggestions(features: list[dict[str, Any]]) -> list[AutocompleteSuggestion]:
     results: list[AutocompleteSuggestion] = []
     seen_names: set[str] = set()
-    for feature in resp.json().get("features", []):
+    for feature in features:
         props = feature.get("properties", {})
 
         # Filter to US results only (bbox is a hint, not a hard filter)
@@ -141,21 +167,46 @@ async def autocomplete(
 
         if len(results) >= 5:
             break
+    return results
 
-    # Cache results, and record the coordinates as served so POST /geocode
-    # can accept them back (geocoder.remember_served_coordinates).
+
+@router.get(
+    "/geocode/autocomplete",
+    response_model=list[AutocompleteSuggestion],
+    summary="Address autocomplete suggestions",
+    description=(
+        "Returns address suggestions for typeahead search, powered by "
+        "Photon (OSM). Results are bounded to the continental US. An empty "
+        "list means Photon had no match; a Photon failure is a 502."
+    ),
+    responses={
+        429: {"description": "Rate limit exceeded"},
+        502: {"description": "Photon is unavailable or returned an unusable body"},
+    },
+    dependencies=[Depends(RateLimit(times=60, seconds=60))],
+)
+async def autocomplete(
+    q: str = Query(..., min_length=3, max_length=200, description="Partial address query"),
+    settings: Settings = Depends(get_settings),
+) -> list[AutocompleteSuggestion]:
+    """Proxy Photon geocoder for US address autocomplete."""
+    # "house" was added with AA4: a list cached before it can hold a street
+    # or a town, and must not be served after it.
+    cache_key = f"autocomplete:house:{q.lower().strip()}"
+
+    # The Redis client is synchronous, so both calls leave the event loop (M5).
+    cached = await run_in_threadpool(_cached_suggestions, cache_key)
+    if cached is not None:
+        return cached
+
+    features = await _photon_features(q)
     try:
-        get_redis().set(
-            cache_key,
-            json.dumps([s.model_dump() for s in results]),
-            ex=_AUTOCOMPLETE_CACHE_TTL,
-        )
-        geocoder_service.remember_served_coordinates(
-            get_redis(), [(s.lat, s.lon, s.display_name) for s in results]
-        )
-    except (RedisError, OSError) as exc:
-        logger.debug("Autocomplete cache write failed: %s", exc)
+        results = _suggestions(features)
+    except _PHOTON_SHAPE_ERRORS as exc:
+        raise _photon_unavailable("feature has an unexpected shape") from exc
 
+    # A failure never reaches this line, so it is never cached as "no matches".
+    await run_in_threadpool(_store_suggestions, cache_key, results)
     return results
 
 
