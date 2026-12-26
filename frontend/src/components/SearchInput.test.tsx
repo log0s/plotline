@@ -12,6 +12,7 @@ import { eventsAdamsZero } from "../test/fixtures/events-adams-zero";
 import { geocodeAddress, fetchAutocompleteSuggestions } from "../api/geocode";
 import { getDemographics } from "../api/demographics";
 import { getPropertyEvents } from "../api/events";
+import { SUGGESTIONS_UNAVAILABLE } from "../hooks/useAddressAutocomplete";
 import type { GeocodeResponse } from "../types";
 
 // Mocked at the module boundary, not inside the hooks: useGeocodeMutation
@@ -256,5 +257,95 @@ describe("SearchInput geocode race (L8)", () => {
     await actAsync(() => {
       pending.resolve(geocodeStapleton);
     });
+  });
+});
+
+// STATUS.md SP-1. The landing page's search took these two fixes in 1c65be3
+// and a2f1609. This box, on the Explore page, had the same two faults.
+
+// NV-23(b). Picking a suggestion sent the typed text whenever it began with
+// a number, so the Census geocoder was asked about a fragment.
+describe("SearchInput suggestion pick (SP-1)", () => {
+  it("sends the suggestion's address, not the typed text", async () => {
+    const suggestion = {
+      display_name:
+        "1600 Pennsylvania Avenue Northwest, Washington, District of Columbia 20500",
+      lat: 38.8977,
+      lon: -77.0365,
+      place_type: "house",
+      city: "Washington",
+      state: "District of Columbia",
+    };
+    vi.mocked(fetchAutocompleteSuggestions).mockResolvedValue([suggestion]);
+    vi.mocked(geocodeAddress).mockReturnValue(
+      deferred<GeocodeResponse>().promise,
+    );
+
+    const { input } = await renderPanel();
+    await actAsync(() => {
+      fireEvent.change(input, { target: { value: "1600 Penn" } });
+    });
+    const option = await screen.findByText(
+      "1600 Pennsylvania Avenue Northwest",
+    );
+    await actAsync(() => {
+      fireEvent.mouseDown(option);
+    });
+
+    expect(geocodeAddress).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(geocodeAddress).mock.calls[0][0]).toMatchObject({
+      address: suggestion.display_name,
+      lat: suggestion.lat,
+      lon: suggestion.lon,
+    });
+  });
+});
+
+// N4. The dropdown was simply empty when autocomplete failed, which is also
+// what an address with no matches looks like.
+describe("SearchInput autocomplete failure (SP-1)", () => {
+  it("says suggestions are unavailable and leaves search usable", async () => {
+    vi.mocked(fetchAutocompleteSuggestions).mockRejectedValue(
+      new Error("HTTP 502"),
+    );
+
+    const { input } = await renderPanel();
+    await typeAddress(input);
+
+    expect(await screen.findByText(SUGGESTIONS_UNAVAILABLE)).toHaveAttribute(
+      "role",
+      "status",
+    );
+    expect(input.disabled).toBe(false);
+  });
+
+  it("says nothing when there are simply no matches", async () => {
+    const { input } = await renderPanel();
+    await typeAddress(input);
+    await flushDebounce();
+
+    expect(fetchAutocompleteSuggestions).toHaveBeenCalled();
+    expect(screen.queryByText(SUGGESTIONS_UNAVAILABLE)).not.toBeInTheDocument();
+  });
+
+  // A guard, not a regression test: submitting clears the hook, so the note
+  // is gone before the geocode can fail.
+  it("does not sit beside a geocode error", async () => {
+    vi.mocked(fetchAutocompleteSuggestions).mockRejectedValue(
+      new Error("HTTP 502"),
+    );
+    vi.mocked(geocodeAddress).mockRejectedValue(
+      await capturedApiError(geocodeError422),
+    );
+
+    const { input, form } = await renderPanel();
+    await typeAddress(input);
+    await screen.findByText(SUGGESTIONS_UNAVAILABLE);
+    await actAsync(() => {
+      fireEvent.submit(form);
+    });
+
+    await screen.findByText(geocodeError422.message);
+    expect(screen.queryByText(SUGGESTIONS_UNAVAILABLE)).not.toBeInTheDocument();
   });
 });

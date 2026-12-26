@@ -18,7 +18,12 @@ export function SearchInput({
   error,
   onClearError,
 }: SearchInputProps) {
-  const { setQuery, suggestions, clear } = useAddressAutocomplete();
+  const {
+    setQuery,
+    suggestions,
+    error: suggestionsError,
+    clear,
+  } = useAddressAutocomplete();
   const [value, setValue] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
@@ -51,11 +56,12 @@ export function SearchInput({
   };
 
   const handleSelect = (displayName: string, lat: number, lon: number) => {
-    const typed = value.trim();
-    const address = /^\d+\s/.test(typed) ? typed : displayName;
     setShowSuggestions(false);
     clear();
-    clearOnSettle(onSearch(address, { lat, lon }));
+    // The suggestion's own address, never the typed text: a typed fragment
+    // that begins with a number was geocoded as written, to another place
+    // (NV-23, SP-1). SearchBar does the same.
+    clearOnSettle(onSearch(displayName, { lat, lon }));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -219,6 +225,14 @@ export function SearchInput({
           {isLoading ? "..." : "Go"}
         </button>
       </form>
+      {/* Autocomplete is down. Search still works, so this is a note and not
+          an error (SP-1). It never sits beside a geocode error: a search
+          clears it, and typing clears the geocode error. */}
+      {suggestionsError && (
+        <p role="status" className="mt-2 text-xs text-slate-400">
+          {suggestionsError}
+        </p>
+      )}
       <AnimatePresence>
         {error && (
           <motion.p
