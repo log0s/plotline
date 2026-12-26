@@ -311,7 +311,6 @@ export function ParcelInfo({
             propertyStatus={propertyTask?.status}
             propertyCoverage={propertyTask?.coverage ?? null}
             propertyMessage={propertyTask?.error_message ?? null}
-            compact={isMobile}
           />
         </div>
       </div>

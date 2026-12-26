@@ -17,14 +17,12 @@ interface IncomeValueChartProps {
   snapshots: CensusSnapshot[];
   selectedYear: number | null;
   subtitle?: string;
-  compact?: boolean;
 }
 
 export function IncomeValueChart({
   snapshots,
   selectedYear,
   subtitle,
-  compact,
 }: IncomeValueChartProps) {
   const data = snapshots
     .filter(
@@ -67,6 +65,9 @@ export function IncomeValueChart({
             axisLine={false}
             width={48}
           />
+          {/* Home value is plotted against this axis and no other. It was
+              hidden on phones, which left that line to be read against
+              income dollars (NV-34). */}
           <YAxis
             yAxisId="right"
             orientation="right"
@@ -74,8 +75,7 @@ export function IncomeValueChart({
             tickFormatter={fmtDollar}
             tickLine={false}
             axisLine={false}
-            width={compact ? 0 : 48}
-            hide={compact}
+            width={48}
           />
           <Tooltip content={<ChartTooltip formatter={fmtDollar} />} />
           {selectedYear && (

@@ -30,7 +30,6 @@ interface DemographicsPanelProps {
   /** The property task's error_message, which names the county and city for
    * the not-covered case. */
   propertyMessage?: string | null;
-  compact?: boolean;
 }
 
 const isPending = (status?: TaskStatus) =>
@@ -44,7 +43,6 @@ export function DemographicsPanel({
   propertyStatus,
   propertyCoverage,
   propertyMessage,
-  compact,
 }: DemographicsPanelProps) {
   const selectedYear = useAppStore((s) => s.selectedYear);
   const {
@@ -239,7 +237,6 @@ export function DemographicsPanel({
             snapshots={snapshots}
             selectedYear={selectedYear}
             subtitle={valueSubtitle}
-            compact={compact}
           />
 
           <NeighborhoodSnapshot snapshots={snapshots} />
