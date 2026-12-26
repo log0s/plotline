@@ -1482,6 +1482,9 @@ empty-on-failure separately from empty-on-success), which is why it is LOW
 rather than MEDIUM — but it is a fresh instance of the shape the second audit
 called out as the system's characteristic reflex.
 
+**Resolved:** `a2f1609`, 2026-12-25. Committed, not pushed. A Photon failure is a
+502 and the browser shows it; see STATUS.md N4.
+
 ### N5. No host allowlist on the `url` parameter handed to Titiler
 
 **Severity: LOW (second-order).** `api/imagery.py:336-340` allowlists

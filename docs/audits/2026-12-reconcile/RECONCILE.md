@@ -357,6 +357,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 - Tried to refute: 50 m comes from the original design, which says only "dedupe by proximity" (`prompts/ORIGINAL_PROMPT.md:106`). No record considers address-keyed data.
 - Watch for spelling variants. A strict comparison would recreate NORM-6's duplicates, so compare house numbers first.
 
+**Resolved:** `e260b7f`, 2026-12-25. Deployed 2026-12-26T04:30Z as `1c65be3`. *Later (2026-12-25): the rule is the owner's, of 2026-12-24: the house numbers match, and where either side has none, only an equal normalized address is the same. The street is not compared. Tested on real PostGIS in `test_parcels_postgres.py`. Report: `../2026-12-search-right-place/REPORT.md`.*
+
 **NV-05. Topo sheets that do not contain the address. CONFIRMED, FIX M. The worst new finding.** `select_topo_items` (`usgs_topo.py:132-163`) ranks by extent and date. Nothing checks that the sheet contains the point.
 
 | Local served cards | Cards | Not containing the parcel |
@@ -410,6 +412,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 **NV-23. An outage described as a typo.**
 - (a) When the Census geocoder is down and the coordinates were not served by autocomplete, the user gets "check the spelling" instead of the outage message. The example chips always take this path.
 - (b) Picking a suggestion sends the typed text when it starts with a number. The Census does resolve incomplete addresses to another place: the local database has `1600 Pennsylvania Ave, Washington DC` stored as `1600 PENNSYLVANIA AVE SE`.
+
+**Resolved:** `1c65be3`, 2026-12-25, for the landing page. API deployed 2026-12-26T04:30Z; the browser half was not checked. *Later (2026-12-25): (b) is still open in `SearchInput.tsx:55`, the explore page's box, which was outside the batch's scope (STATUS.md SP-1). Production holds six parcels that look like (b)'s wrong place (SP-3).*
 
 **NV-26 to NV-29. Four page-state faults, all reproduced** in a scratch copy of the frontend:
 

@@ -38,9 +38,12 @@ disagree, the code wins — re-verify here whenever an adapter changes.
   two directions. When the parcel address has no direction and the records
   carry one, the adapter's `implied_directions` picks: Denver omits `N` and
   `E` from a matched address, so `1600 BROADWAY` keeps `1600 N BROADWAY` and
-  drops `1600 S BROADWAY`. An adapter with no such rule keeps the records
-  when they all agree on one direction, and keeps none of the directed ones
-  when they disagree; that is logged as "direction undecided".
+  drops `1600 S BROADWAY`. New York County and DC state that a matched
+  address omits no direction, so a record with a direction the parcel lacks
+  is another street: `245 PARK AVE` drops `245 PARK AVENUE SOUTH`. An adapter
+  with no such rule keeps the records when they all agree on one direction,
+  and keeps none of the directed ones when they disagree; that is logged as
+  "direction undecided".
 - `scripts/recheck_property_events.py` re-runs this filter over rows already
   stored, and deletes the failures only on request. Saving never overwrites
   or removes a row, so a matcher fix does not reach stored rows by itself.

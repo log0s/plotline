@@ -268,6 +268,13 @@ Fix: record coordinates as served only when Photon supplied a house number. Ever
 
 This blocks the queued MCP `lookup_parcel`, which must not return a city. Existing rows are a separate decision for Ryan. NORM-6's three Lemay Avenue rows are this defect, not duplicates.
 
+> **Resolved:** `db5a6ed`, 2026-12-25. Deployed 2026-12-26T04:30Z as `1c65be3`.
+> A result with no
+> house number is not offered at all, which is the clearer of the two options
+> above. *Later (2026-12-26): production holds 31 parcels with no house number,
+> read that day. They are listed in `../2026-12-search-right-place/REPORT.md`
+> and are still Ryan's decision (STATUS.md SP-2).*
+
 ### Batch 5: a failed search shown as "no matches" (N4, L8)
 
 The failure is hidden twice, so fixing one side changes nothing for the user:
@@ -280,6 +287,12 @@ There is also a third path: a 200 with a non-JSON body raises at `geocode.py:87`
 Fix: return 502 for all three, keep 429 as 429, throw in the client, and show "Suggestions are unavailable. You can still type the full address." Raise the debounce from 150 ms to 300 ms. While in this function, move the two Redis calls to the threadpool, which closes M5's open half.
 
 Typing a full address still works today when Photon is down, which is why this is not higher.
+
+> **Resolved:** `a2f1609`, 2026-12-25. Committed, not pushed. All of the fix
+> above, and a fourth path with the three: a body or feature that is JSON but
+> not shaped as Photon documents is a 502 too. *Later (2026-12-25): the message
+> is shown on the landing page only. `SearchInput.tsx` was outside the batch's
+> scope (STATUS.md SP-1).*
 
 ### Batch 6: aerial mosaic gaps (R1, NAVY)
 
