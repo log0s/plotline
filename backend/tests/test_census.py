@@ -1019,6 +1019,64 @@ class TestComputeSubtitles:
         assert any("home value" in s.lower() for s in subtitles)
         assert any("125%" in s for s in subtitles)
 
+    @pytest.mark.parametrize(
+        ("last", "expected"),
+        [
+            (5020, "Population held steady since 2010 (5,000 → 5,020)"),
+            (4980, "Population held steady since 2010 (5,000 → 4,980)"),
+            (5000, "Population held steady since 2010 (5,000 → 5,000)"),
+            (5030, "Population grew 1% since 2010 (5,000 → 5,030)"),
+            (4970, "Population declined 1% since 2010 (5,000 → 4,970)"),
+        ],
+    )
+    def test_a_population_change_that_rounds_to_zero_held_steady(
+        self, last: int, expected: str
+    ) -> None:
+        """L12: 0.4% growth read "Population declined 0%".
+
+        Delete-the-fix: choose the verb by ``pct > 0`` alone.
+        """
+        snapshots = [
+            CensusSnapshotRow(
+                id=uuid.uuid4(),
+                parcel_id=uuid.uuid4(),
+                tract_fips="08031006202",
+                dataset="acs5",
+                year=year,
+                total_population=pop,
+            )
+            for year, pop in [(2010, 5000), (2023, last)]
+        ]
+
+        assert compute_subtitles(snapshots) == [expected]
+
+    @pytest.mark.parametrize(
+        ("last", "expected"),
+        [
+            (200_900, "Median home value held steady since 2009 ($200,000 → $200,900, nominal)"),
+            (199_100, "Median home value held steady since 2009 ($200,000 → $199,100, nominal)"),
+            (203_000, "Median home value rose 2% since 2009 ($200,000 → $203,000, nominal)"),
+            (197_000, "Median home value fell 2% since 2009 ($200,000 → $197,000, nominal)"),
+        ],
+    )
+    def test_a_home_value_change_that_rounds_to_zero_held_steady(
+        self, last: int, expected: str
+    ) -> None:
+        """L12's second site: 0.45% growth read "Median home value fell 0%"."""
+        snapshots = [
+            CensusSnapshotRow(
+                id=uuid.uuid4(),
+                parcel_id=uuid.uuid4(),
+                tract_fips="08031006202",
+                dataset="acs5",
+                year=year,
+                median_home_value=value,
+            )
+            for year, value in [(2009, 200_000), (2023, last)]
+        ]
+
+        assert compute_subtitles(snapshots) == [expected]
+
     def test_no_delta_spans_a_tract_boundary_change(self) -> None:
         """The Stapleton shape: 41.07 through 2018, then the 2020 split to 41.11.
 

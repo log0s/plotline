@@ -246,6 +246,17 @@ def _comparable_span(
     return best, f", before the {break_year} tract boundary change"
 
 
+def _trend_phrase(pct: int, up: str, down: str) -> str:
+    """The verb and size of a rounded change: "grew 12%", "declined 3%".
+
+    A change that rounds to zero is "held steady". Choosing the verb by
+    ``pct > 0`` alone called 0.4% growth "declined 0%" (L12).
+    """
+    if pct == 0:
+        return "held steady"
+    return f"{up if pct > 0 else down} {abs(pct)}%"
+
+
 def compute_subtitles(snapshots: list[CensusSnapshotRow]) -> list[str]:
     """Generate interpretive subtitle strings from census data trends.
 
@@ -268,9 +279,8 @@ def compute_subtitles(snapshots: list[CensusSnapshotRow]) -> list[str]:
         last_year, last_pop = pop_points[-1]
         if first_pop > 0:
             pct = round(((last_pop - first_pop) / first_pop) * 100)
-            direction = "grew" if pct > 0 else "declined"
             subtitles.append(
-                f"Population {direction} {abs(pct)}% since {first_year} "
+                f"Population {_trend_phrase(pct, 'grew', 'declined')} since {first_year} "
                 f"({first_pop:,} → {last_pop:,}){scope}"
             )
 
@@ -283,9 +293,8 @@ def compute_subtitles(snapshots: list[CensusSnapshotRow]) -> list[str]:
         last_year, last_val = value_points[-1]
         if first_val > 0:
             pct = round(((last_val - first_val) / first_val) * 100)
-            direction = "rose" if pct > 0 else "fell"
             subtitles.append(
-                f"Median home value {direction} {abs(pct)}% since {first_year} "
+                f"Median home value {_trend_phrase(pct, 'rose', 'fell')} since {first_year} "
                 f"(${first_val:,} → ${last_val:,}, nominal){scope}"
             )
 
