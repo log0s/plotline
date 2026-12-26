@@ -2582,35 +2582,82 @@ def test_a_scoped_backfill_starts_but_the_page_follows_the_full_run(db: Session)
     assert started.id != full_run.id  # type: ignore[attr-defined]  # as above
 
 
-def test_a_full_scope_backfill_is_the_run_the_page_follows(db: Session) -> None:
-    """A full-scope backfill is the parcel's current run from the moment it is
-    queued, so its id is the one to poll."""
-    from app.services import imagery
+def test_a_full_scope_backfill_starts_but_the_page_follows_the_finished_run(
+    db: Session,
+) -> None:
+    """NV-08, the other scope. A failed property task starts the whole
+    pipeline again. If that run fails, the parcel still serves what it
+    served, so the page keeps following the run that finished.
 
-    parcel, full_run = _backfill_setup(db, "failed")
-
-    with patch.object(imagery, "dispatch_timeline_task", return_value=True):
-        followed = imagery.start_backfill_if_due(db, parcel, full_run)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
-
-    assert followed.id != full_run.id  # type: ignore[attr-defined]  # the helper returns objects
-    assert followed.sources == sorted(imagery.FULL_SCOPE)
-
-
-def test_a_backfill_that_was_not_queued_does_not_replace_the_run(db: Session) -> None:
-    """A full-scope backfill the broker refused is already failed. The page
-    keeps the finished run.
-
-    Delete-the-fix: drop ``queued`` from the condition and the failed
-    backfill's id is returned.
+    Delete-the-fix: return a full-scope backfill and the id is its own.
     """
     from app.services import imagery
 
     parcel, full_run = _backfill_setup(db, "failed")
 
-    with patch.object(imagery, "dispatch_timeline_task", return_value=False):
+    with patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch:
         followed = imagery.start_backfill_if_due(db, parcel, full_run)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
 
     assert followed.id == full_run.id  # type: ignore[attr-defined]  # the helper returns objects
+    started = dispatch.call_args.args[1]
+    assert started.id != full_run.id  # type: ignore[attr-defined]  # as above
+    assert started.sources == sorted(imagery.FULL_SCOPE)
+
+
+def _full_run_in_flight(db: Session, parcel_id: uuid.UUID, origin: str) -> object:
+    from app.models.parcels import TimelineRequest
+
+    running = TimelineRequest(
+        id=uuid.uuid4(),
+        parcel_id=parcel_id,
+        status="processing",
+        origin=origin,
+        created_at=datetime.now(UTC) - timedelta(minutes=2),
+    )
+    db.add(running)
+    db.commit()
+    return running
+
+
+@pytest.mark.parametrize("origin", ["backfill", "heal"])
+def test_a_full_run_in_flight_over_a_finished_one_is_not_the_run_followed(
+    db: Session, origin: str
+) -> None:
+    """NV-08 on the visit after: the reuse rule hands back the newest full
+    run, which is the retry or the requeue while it is in flight. The page
+    follows the finished run under it.
+
+    Delete-the-fix: return ``current`` when it is in flight.
+    """
+    from app.services import imagery
+
+    parcel, finished = _backfill_setup(db, "complete")
+    running = _full_run_in_flight(db, parcel.id, origin)  # type: ignore[attr-defined]  # SimpleNamespace
+
+    current, is_new = imagery.get_or_create_timeline_request(db, parcel.id)  # type: ignore[attr-defined]  # as above
+    assert (current.id, is_new) == (running.id, False)  # type: ignore[attr-defined]  # ORM object
+
+    with patch.object(imagery, "dispatch_timeline_task") as dispatch:
+        followed = imagery.start_backfill_if_due(db, parcel, current)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert followed.id == finished.id  # type: ignore[attr-defined]  # as above
+    dispatch.assert_not_called()
+
+
+def test_a_first_run_in_flight_is_the_run_followed(db: Session) -> None:
+    """Nothing finished to show, so the page waits on the run that will be."""
+    from types import SimpleNamespace
+
+    from app.services import imagery
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "1 First Run Rd")
+    running = _full_run_in_flight(db, parcel_id, "user")
+    parcel = SimpleNamespace(id=parcel_id, census_tract_id=None, county=None)
+
+    followed = imagery.start_backfill_if_due(db, parcel, running)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert followed.id == running.id  # type: ignore[attr-defined]  # ORM object
 
 
 def test_the_trigger_answers_with_the_full_run_when_a_scoped_backfill_starts(

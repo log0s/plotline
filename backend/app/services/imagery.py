@@ -148,7 +148,8 @@ _INFLIGHT_STATUSES = ("queued", "processing")
 
 # 'partial' is terminal and serving — a timeline with a gap in it, not an
 # error — so it is reusable exactly where 'complete' is.
-_REUSABLE_STATUSES = (*_INFLIGHT_STATUSES, "complete", "partial")
+_FINISHED_STATUSES = ("complete", "partial")
+_REUSABLE_STATUSES = (*_INFLIGHT_STATUSES, *_FINISHED_STATUSES)
 
 # The declared scope of a run that is meant to cover everything. The worker
 # still intersects this with what the parcel is eligible for; see
@@ -192,7 +193,9 @@ def full_scope_clause(db: Session) -> TextClause:
     return sa_text(f"{counter}(timeline_requests.sources) = {len(FULL_SCOPE)}")
 
 
-def _find_reusable_request(db: Session, parcel_id: uuid.UUID) -> TimelineRequest | None:
+def _find_reusable_request(
+    db: Session, parcel_id: uuid.UUID, statuses: tuple[str, ...] = _REUSABLE_STATUSES
+) -> TimelineRequest | None:
     """The parcel's current request: the latest **full-scope** one.
 
     Scoped requests are deliberately invisible here. A census-only backfill
@@ -207,7 +210,7 @@ def _find_reusable_request(db: Session, parcel_id: uuid.UUID) -> TimelineRequest
         db.execute(
             select(TimelineRequest)
             .where(TimelineRequest.parcel_id == parcel_id)
-            .where(TimelineRequest.status.in_(_REUSABLE_STATUSES))
+            .where(TimelineRequest.status.in_(statuses))
             .where(full_scope_clause(db))
             .order_by(TimelineRequest.created_at.desc())
             .limit(1)
@@ -810,18 +813,23 @@ def maybe_refetch_for_backfill(
 def start_backfill_if_due(db: Session, parcel: Parcel, current: TimelineRequest) -> TimelineRequest:
     """Start a backfill if one is due. Returns the run the page should follow.
 
-    That is the backfill only when it is full scope and was queued: it is then
-    the parcel's current run, by ``_find_reusable_request``'s own rule. A
-    scoped backfill never is (NV-08). Its status describes one or two sources,
-    so a failed Landsat retry read as "Timeline failed" on a parcel whose full
-    run was complete, and the page never asked for its records.
+    **A parcel with a finished full run is followed through that run** (NV-08).
+    The page shows "Timeline failed", and asks for no records, when the run it
+    follows fails. A run started on top of a finished one is a retry of part
+    or all of it, by a backfill here or by the operator's requeue: if it
+    fails, the parcel still serves everything it served before. So such a run
+    is never the one returned, whatever its scope and whether it was started
+    by this call or is already in flight. What it adds shows on the next
+    load after it finishes, when it is itself the newest finished run.
+
+    Only a parcel with no finished full run is followed through a run in
+    flight: there is nothing else to show.
     """
+    if current.status not in _FINISHED_STATUSES:
+        return _find_reusable_request(db, parcel.id, _FINISHED_STATUSES) or current
     backfill = maybe_refetch_for_backfill(db, parcel, current)
-    if backfill is None:
-        return current
-    queued = dispatch_timeline_task(db, backfill)
-    if queued and len(backfill.sources) == len(FULL_SCOPE):
-        return backfill
+    if backfill is not None:
+        dispatch_timeline_task(db, backfill)
     return current
 
 
