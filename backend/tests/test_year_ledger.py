@@ -603,6 +603,41 @@ async def test_naip_year_with_no_covering_tile_is_suppressed(
     assert _served_count(committing_db, parcel_id) == 0
 
 
+@pytest.mark.asyncio
+async def test_naip_search_pool_reaches_the_oldest_year_of_a_dense_parcel(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """T4. Delete-the-fix: `"max_items": 200` on the NAIP source, back to 50.
+
+    The pool three Manhattan parcels had on 2026-12-26: 56 items, newest
+    first, 2010's three tiles last. A search capped at 50 never saw 2010.
+    """
+    from app.tasks.timeline import _SOURCES
+
+    naip = next(cfg for cfg in _SOURCES if cfg["source"] == "naip")
+    newest_first = [
+        _stac_item(f"naip_{year}_{n}", f"{year}-08-01T00:00:00Z")
+        for year in range(2025, 2012, -1)
+        for n in range(4)
+    ]
+    newest_first.append(_stac_item("naip_2011_0", "2011-08-01T00:00:00Z"))
+    newest_first += [_stac_item(f"naip_2010_{n}", "2010-08-01T00:00:00Z") for n in range(3)]
+    assert len(newest_first) == 56
+
+    async def search(**kwargs: object) -> list[dict[str, object]]:
+        return newest_first[: int(str(kwargs["max_items"]))]
+
+    parcel_id, request_id, _ = _seed_request(committing_db, ("naip",))
+    await _run_source(committing_db, naip, parcel_id, request_id, search)
+
+    with committing_db() as db:
+        served = db.execute(
+            text("SELECT group_key FROM parcel_scenes WHERE parcel_id = :p AND source = 'naip'"),
+            {"p": str(parcel_id)},
+        ).scalars()
+        assert "2010" in set(served)
+
+
 # ── Delete-the-fix: USGS topo ────────────────────────────────────────────────
 
 

@@ -61,7 +61,13 @@ _SOURCES: list[dict[str, Any]] = [
         # The end stays open, resolved to the current year at fetch time: the
         # collection's extent end trails the data as new flights land.
         "start_date": f"{imagery_service.IMAGERY_SOURCE_START_YEAR['naip']}-01-01",
-        "max_items": 50,
+        # One search holds every year, and Planetary Computer answers newest
+        # first, so a pool that is too small loses the oldest years. At 50
+        # it was: three Manhattan parcels have 56 items (2026-12-26), all of
+        # 2010 and three of 2011's four tiles past the cap (STATUS.md T4). A
+        # year can hold four quads flown by two states, and the collection
+        # grows by a flight a year or two. search_stac pages at 100.
+        "max_items": 200,
         "query": None,
         "selector": stac_service.select_naip_items,
         "selection_scope": "year",
