@@ -25,7 +25,7 @@ These locations are pre-loaded and ready to explore:
 
 **🏗️ RiNo Art District, Denver** — An industrial corridor of rail yards and warehouses transformed into Denver's trendiest neighborhood. Demolition and new construction permits cluster between 2014–2020, and median home values tripled in a decade.
 
-**🏘️ Green Valley Ranch, Denver** — Open prairie east of Denver exploded into a planned community in 15 years. Annual Landsat imagery reaches back to 1984 and NAIP aerials cover 2011–2023, alongside Census data back to 2000 on the population growth.
+**🏘️ Green Valley Ranch, Denver** — Open prairie east of Denver exploded into a planned community in 15 years. Annual Landsat imagery reaches back to 1984 and NAIP aerials cover 2011–2023, alongside Census data from 2010 on the population growth.
 
 **🏟️ Navy Yard / Capitol Riverfront, DC** — Washington's Navy shipyard and industrial waterfront on the Anacostia became one of DC's fastest-growing neighborhoods after Nationals Park opened in 2008. Annual Landsat imagery reaches back to 1984 and NAIP aerials cover 2011–2023, spanning the years when residential towers, offices, and mixed-use development filled in.
 

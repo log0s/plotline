@@ -52,11 +52,11 @@ FEATURED_LOCATIONS = [
         "name": "Green Valley Ranch",
         "subtitle": "Open prairie east of Denver exploded into a planned community in 15 years",
         "slug": "green-valley-ranch",
-        "key_stat": "Population grew thousands of percent since 2000",
+        "key_stat": "Population more than doubled since 2010",
         "description": (
             "The area east of Denver near E-470 was open prairie and farmland in the "
             "early 2000s. Annual Landsat imagery reaches back to 1984 and NAIP "
-            "aerials cover 2011–2023, alongside Census data back to 2000 on the "
+            "aerials cover 2011–2023, alongside Census data from 2010 on the "
             "population growth."
         ),
         "display_order": 3,

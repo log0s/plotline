@@ -182,3 +182,77 @@ def test_list_featured_skips_missing_parcel(client: TestClient, db: Session) -> 
     response = client.get("/api/v1/featured")
     assert response.status_code == 200
     assert response.json()["locations"] == []
+
+
+# ── Featured copy the page can support (STATUS.md FV-6) ───────────────────────
+
+
+def _seeded_locations() -> list[dict[str, Any]]:
+    """``FEATURED_LOCATIONS`` from ``scripts/seed_featured.py``, loaded by path."""
+    import importlib.util
+    from pathlib import Path
+
+    script = next(
+        candidate
+        for parent in Path(__file__).resolve().parents
+        if (candidate := parent / "scripts" / "seed_featured.py").exists()
+    )
+    spec = importlib.util.spec_from_file_location("seed_featured", script)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    locations: list[dict[str, Any]] = module.FEATURED_LOCATIONS
+    return locations
+
+
+def _census_sentences(copy: str) -> list[str]:
+    import re
+
+    return [
+        sentence
+        for sentence in re.split(r"(?<=[.;])\s+", copy)
+        if re.search(r"census|population", sentence, re.IGNORECASE)
+    ]
+
+
+def test_no_featured_copy_claims_census_data_from_2000() -> None:
+    """FV-6: Green Valley Ranch promised "Census data back to 2000" and a
+    population that "grew thousands of percent since 2000". The page's first
+    census year for that parcel is 2010, as it is for every featured parcel
+    (2009 or 2010 in production, 2026-12-26), so the page cannot show either.
+
+    Delete-the-fix: restore either sentence.
+    """
+    locations = _seeded_locations()
+    assert len(locations) >= 6
+
+    claims = [
+        sentence
+        for location in locations
+        for field in ("key_stat", "description", "subtitle")
+        for sentence in _census_sentences(location[field])
+    ]
+
+    assert claims, "the search found no census sentence at all, so it proves nothing"
+    assert [sentence for sentence in claims if "2000" in sentence] == []
+
+
+def test_the_readme_blurb_makes_the_same_census_claim_as_the_seed() -> None:
+    """FV-6's third sentence. The README's featured blurbs repeat the seeded
+    descriptions; this one drifted once already (STATUS.md T6)."""
+    from pathlib import Path
+
+    import pytest
+
+    readme = Path(__file__).resolve().parents[2] / "README.md"
+    if not readme.exists():
+        pytest.skip("README.md not mounted in this test environment")
+    blurbs = [
+        line for line in readme.read_text().splitlines() if line.startswith("**") and " — " in line
+    ]
+    assert len(blurbs) >= 5
+
+    claims = [sentence for blurb in blurbs for sentence in _census_sentences(blurb)]
+
+    assert claims, "the search found no census sentence at all, so it proves nothing"
+    assert [sentence for sentence in claims if "2000" in sentence] == []
