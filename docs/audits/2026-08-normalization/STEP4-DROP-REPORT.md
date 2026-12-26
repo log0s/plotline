@@ -361,6 +361,8 @@ leave the pin at `*.py` and annotate. Recorded as STATUS.md **NORM-40**.
 not merged, not pushed, not deployed. The file is deleted and the pin walks
 `*.sql` too.
 
+*Later (2026-12-26): merged and deployed as `faf6851`.*
+
 ### F-DROP-2 — the standby worker was verified by label only
 
 `e7845415f57728` is `stopped`, so `/proc` could not be read and this session

@@ -4,6 +4,12 @@
 Fourteen commits: thirteen of code and the docs commit that adds this file.
 **Not merged, not pushed, not deployed.** Production was read, not written.
 
+*Later (2026-12-26): merged and deployed as `faf6851`. Steps 1 and 2 below
+were run that evening under the owner's one-time authorization: 2 rows
+changed, and 14 parcels requeued, 14 complete and 0 failed. Step 2 was run
+one parcel at a time, not as the single command written below. Record:
+`WRITES.md`. The owner's calls on RT-1 to RT-8 are in STATUS.md.*
+
 Items: NV-08, NV-09, NV-10, NV-11, NV-12, NV-14's filter, TM-7, L12-sub,
 NV-22, FV-6, NORM-40.
 
