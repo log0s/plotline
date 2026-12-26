@@ -17,16 +17,33 @@ disagree, the code wins — re-verify here whenever an adapter changes.
 
 ## How queries and matching work (all counties)
 
+- The adapter is chosen by county **and state**
+  (`county_adapters.get_adapter_for_county`). There are twelve Adams
+  Counties; only Colorado's has one. A parcel with no state gets none.
 - The timeline task reduces the parcel address to a street number plus the
-  first street-name word, skipping a directional prefix
-  ("1600 Pennsylvania Ave NW" → `1600` + `PENNSYLVANIA`) —
+  first word of the street's name. Directions and the street type are peeled
+  off first, from the outside in, so the word is the name's own
+  ("1600 Pennsylvania Ave NW" → `1600` + `PENNSYLVANIA`;
+  "350 W 42ND ST" → `350` + `42`; "100 E ST SE" → `100` + `E`) —
   `address_normalizer.extract_search_terms`.
 - Adapters run deliberately broad queries with those two terms. Every record
-  that comes back is fuzzy-matched against the full parcel address — exact
-  street-number match plus ≥0.7 street-name token overlap
-  (`address_normalizer.is_address_match`) — before it is saved. The LIKE
-  patterns below only need to be broad enough; precision comes from this
-  post-filter. Records with no situs address bypass the filter.
+  that comes back is then read against the full parcel address
+  (`address_normalizer.match_records`) before it is saved: the street number
+  must be equal, every word of the street's name must be equal, a street
+  type must not contradict (`ST` against `AVE`), and a direction must not
+  contradict (`SE` against `NE`). The LIKE patterns below only need to be
+  broad enough; precision comes from this post-filter. Records with no situs
+  address bypass the filter.
+- A parcel's rows are judged together, so that one street is never shown in
+  two directions. When the parcel address has no direction and the records
+  carry one, the adapter's `implied_directions` picks: Denver omits `N` and
+  `E` from a matched address, so `1600 BROADWAY` keeps `1600 N BROADWAY` and
+  drops `1600 S BROADWAY`. An adapter with no such rule keeps the records
+  when they all agree on one direction, and keeps none of the directed ones
+  when they disagree; that is logged as "direction undecided".
+- `scripts/recheck_property_events.py` re-runs this filter over rows already
+  stored, and deletes the failures only on request. Saving never overwrites
+  or removes a row, so a matcher fix does not reach stored rows by itself.
 - Permit types normalize to `permit_building`, `permit_demolition`,
   `permit_electrical`, `permit_mechanical`, `permit_plumbing`, or
   `permit_other` (`classify_permit`; "RENEWAL" short-circuits to other so it
@@ -81,10 +98,11 @@ permits and do not publish them through the county portal.
 
 | Dataset | Service URL | Fields Read | Notes |
 |---------|------------|------------|-------|
-| Property Sales (ITSPE FACTS) | `maps2.dcgis.dc.gov/.../DCGIS_DATA/Property_and_Land_WebMercator/MapServer/56` | `SSL`, `PROPERTY_ADDRESS`, `LAST_SALE_PRICE`, `LAST_SALE_DATE`, `DEED_DATE`, `LAND_USE_DESCRIPTION` | Assessment table holding each property's **last** sale only, so DC yields at most one sale event per matching record — not a full sales history. Rows without `LAST_SALE_PRICE` are dropped. Dates are epoch-ms; `DEED_DATE` is the fallback date. Record id is `SSL`. Max 20 rows. (`APPRAISED_VALUE_CURRENT_TOTAL` is also fetched but only retained in `raw_data`.) |
+| Property Sales (ITSPE FACTS) | `maps2.dcgis.dc.gov/.../DCGIS_DATA/Property_and_Land_WebMercator/MapServer/56` | `SSL`, `PROPERTY_ADDRESS`, `LAST_SALE_PRICE`, `LAST_SALE_DATE`, `DEED_DATE`, `LAND_USE_DESCRIPTION` | Assessment table holding each property's **last** sale only, so DC yields at most one sale event per matching record — not a full sales history. Rows without `LAST_SALE_PRICE` are dropped. Dates are epoch-ms; `DEED_DATE` is the fallback date. Record id is `SSL`. Rows with a zero price are filtered out upstream; ordered `LAST_SALE_DATE DESC`, max 1000 rows (the layer allows 2000). One row per lot means a price change between two sales can never be shown for DC. (`APPRAISED_VALUE_CURRENT_TOTAL` is also fetched but only retained in `raw_data`.) |
 | Building Permits (DCRA) | `maps2.dcgis.dc.gov/.../FEEDS/DCRA/MapServer/{layer}` | `FULL_ADDRESS`, `ISSUE_DATE`, `PERMIT_TYPE_NAME`, `PERMIT_SUBTYPE_NAME`, `DESC_OF_WORK`, `FEES_PAID`, `PERMIT_ID` | Year-specific layers queried in parallel; layer ids are not contiguous: 2→2020, 3→2021, 14→2022, 15→2023, 16→2024, 17→2025, 18→2026. `ISSUE_DATE` is epoch-ms. `FEES_PAID` is a fee, not a valuation: it is named in the description and kept in `raw_data`, and the event has no valuation (NV-21). Record id is `PERMIT_ID`. Ordered `ISSUE_DATE DESC`, max 50 rows/layer. |
 
-**Address matching**: `upper(PROPERTY_ADDRESS) LIKE '{number} %{street}%'` for
+**Address matching**:
+`upper(PROPERTY_ADDRESS) LIKE '{number} %{street}%' AND LAST_SALE_PRICE > 0` for
 sales; the same pattern on `FULL_ADDRESS` for permits. The pattern is anchored
 at the start deliberately — an earlier leading-wildcard version also matched
 "1100 X" when searching for "100 X".
@@ -120,12 +138,12 @@ have their own portals or no public data.
 
 | Dataset | Socrata Resource ID | Fields Read | Notes |
 |---------|-------------------|------------|-------|
-| Property Sales (Citywide Annualized Calendar) | `w2pb-icbu` | `address`, `sale_price`, `sale_date`, `neighborhood`, `building_class_category`, `block`, `lot` | Sales history back to 2016. Filtered to borough 1 (Manhattan); excludes $0 sales. Ordered `sale_date DESC`, max 200 rows. |
+| Property Sales (Citywide Annualized Calendar) | `w2pb-icbu` | `address`, `sale_price`, `sale_date`, `neighborhood`, `building_class_category`, `block`, `lot` | Sales history back to 2016. Filtered to borough 1 (Manhattan); excludes $0 sales. Ordered `sale_date DESC`, max 1000 rows. A sale's unit is block, lot and apartment: a co-op's apartments share one lot, and a price change is stated only between two sales of one unit. |
 | Property Sales (Citywide Rolling Calendar) | `usep-8jbt` | Same fields | Trailing ~12 months — the only source for the current year. Queried in parallel with the annualized dataset; overlapping rows dedupe via the `{block}-{lot}-{sale_date}` record id. |
 | Building Permits (DOB Permit Issuance) | `ipu4-2q9a` | `house__`, `street_name`, `issuance_date`, `job_type`, `permit_type`, `owner_s_business_name`, `filing_status`, `job__` | Filtered to borough MANHATTAN. `job_type` codes map to labels (NB→New Building, A1→Major Alteration, A2/A3→Minor Alteration, DM→Demolition); `permit_type` is the fallback label. `issuance_date` is MM/DD/YYYY or ISO. Record id is `job__`. Ordered `issuance_date DESC`, max 100 rows. |
 
 **Address matching**:
-`borough='1' AND upper(address) LIKE '%{number} {street}%' AND sale_price > 0`
+`borough='1' AND upper(address) LIKE '{number} %{street}%' AND sale_price > 0`
 for sales;
 `borough='MANHATTAN' AND house__='{number}' AND upper(street_name) LIKE '%{street}%'`
 for permits.

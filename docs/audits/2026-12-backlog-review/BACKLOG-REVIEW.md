@@ -229,6 +229,14 @@ After deploy, affected parcels need a requeue. Use full scope: a property-only r
 >   current pattern finds 0 sales and the proposed one finds 271. The wider pattern
 >   returned up to 596 rows in one dataset, so the cap of 200 must rise too.
 
+> **Resolved:** FV-1 `db3410c`, FV-2 `908f3e4`, FV-3 and G6 `06d337c`, 2026-12-25.
+> Committed, not pushed. Both corrections above are carried: FV-1 is tested on
+> `350 W 42ND ST`, and both sales caps are now 1000. *Later (2026-12-25): the one
+> San Jose read found `WY` 1398 times, `BL` 263, `PY` 66 and `CI` never. It also
+> found `CL`, `LP`, `EX`, `TR` and `HY`, which the map now knows. The San Jose
+> relative named under FV-1 is still not checked.* Report:
+> `../2026-12-county-answers/REPORT.md`.
+
 ### Batch 2: false copy (FV-6)
 
 The record names one sentence. There are three:

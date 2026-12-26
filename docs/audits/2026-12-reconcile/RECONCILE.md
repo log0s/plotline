@@ -345,9 +345,13 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 - Tried to refute: `state_fips` is stored but never read here, and no test covers another state.
 - Local occurrence: none. The one Adams parcel is in Colorado.
 
+**Resolved:** `bfaaed2`, 2026-12-25. Committed, not pushed. All four callers pass the state. Report: `../2026-12-county-answers/REPORT.md`.
+
 **NV-02. The address matcher accepts another street. CONFIRMED with a correction, FIX S for half of it.** Two separate behaviours:
 1. **One different word in a longer name passes.** `100 MARTIN LUTHER KING BLVD` matches `100 MARTIN LUTHER QUEEN BLVD`, and `100 E MAIN ST N` matches `100 E OAK ST N`. Fix this: every street-name word must match. The same rule covers FV-2's Parkway case if the suffix is left out of the comparison.
 2. **A missing direction passes. The sweep would reject it, and that is wrong.** The Census drops directions that Denver's records keep. 98 correct local permits match only because of this rule (39 at `1600 N BROADWAY`, 52 at `1437 N BANNOCK`). It let in one wrong row, `1600 S BROADWAY`. The docstring records it as deliberate. Better rule, not yet tested: when one response holds both directions of a street, keep one.
+
+**Resolved:** word half `e477f25`, direction half `9cf0b0a`, 2026-12-25. Committed, not pushed. *Later (2026-12-25): item 2's "that is wrong" was replaced by the owner's decision of 2026-12-24, never keep both directions of one street. The rule that picks is per county: Denver's records write the N and E that the Census leaves off. It keeps the 98 permits named here and drops `1600 S BROADWAY`. It also drops a second wrong local row this entry did not count, `1500 S PEARL ST 100` on `1500 PEARL ST`.*
 
 **NV-03. A neighbour within 50 m is returned as your address. CONFIRMED, FIX S.** `find_nearby_parcel` returns the nearest parcel with no address comparison. A point 22 m from 1437 Bannock returned 1437 Bannock. The page then shows the neighbour's address, sales and permits.
 - Tried to refute: 50 m comes from the original design, which says only "dedupe by proximity" (`prompts/ORIGINAL_PROMPT.md:106`). No record considers address-keyed data.
@@ -389,9 +393,15 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 
 **NV-17. Search words break on some streets. Confirmed with a correction.** Real output: `500 E ST SW` becomes `500, ST`. `10 WEST ST` becomes `10, ST`. `1200 COURT PL` becomes `1200, CT`. `100 AVENUE OF THE AMERICAS` becomes `100, AVE`. The sweep's "Park Ave" example is wrong: `245 PARK AVE` gives `PARK`. Washington's lettered streets are the common case.
 
+**Resolved:** `84e6eef`, 2026-12-25. Committed, not pushed. The four examples now give `E`, `WEST`, `COURT` and `AVENUE`; `245 PARK AVE` still gives `PARK`.
+
 **NV-20. Price change across different homes.** The summary compares the first and last sale whatever the unit. The featured Navy Yard address shows **"-39% since first recorded sale"** over 16 sales of 16 different lots. The chart line joins them too.
 
+**Resolved:** `f5df0ee`, 2026-12-25. Committed, not pushed. A change is stated only between two sales of one unit, and the chart joins only one unit's sales.
+
 **NV-21 part (a). Permit fee shown as "Valuation".** The DC adapter stores `FEES_PAID` as the permit's value. 162 of 162 local DC permits carry one, up to $78,338. `SUPPORTED_COUNTIES.md:85` documents the mapping, but no record justifies it. Stored rows need a one-line `UPDATE`.
+
+**Resolved:** `60fdbcd`, 2026-12-25, in the adapter and on the page. Committed, not pushed. *Stored rows still carry the fee until the owner's `UPDATE` runs. Production held 77 such rows on 2026-12-25.*
 
 **NV-22. A county renumbering described as a boundary change.** The sweep could not settle this without upstream calls. The repo already has the answer: `census.py:160-170` and the Racebrook report record that Connecticut's `09009157100` became `09170157100`, the same tract. Given that series, the code says "before the 2023 tract boundary change" and leaves 2023 out. No local parcel is in Connecticut.
 
@@ -417,6 +427,8 @@ Fix NV-27 and NV-29 together, because both are in the same effect.
 **NV-36. A settings-only push does not deploy. Seen in production.** The sweep had only GitHub's documentation. Run `24850635284` (`c6213d5`, 2026-04-23) changed only `fly.toml`: the run was green, `test` was skipped, and `deploy-api` was skipped. The filters have the same gap today (`deploy.yml:115-128`). The December sleep settings did deploy, because the same push also carried backend code (STATUS.md:1463).
 
 **NV-41. A mistyped id requeues other parcels. Confirmed with a correction.** A dry run with one unknown id selected 4 other parcels. It selects every parcel with something to retry, not the whole fleet. The batches below use this script, so fix it first.
+
+**Resolved:** `e67e6fd`, 2026-12-25. Committed, not pushed. An unknown id selects nothing and says so.
 
 ### New findings rated MEDIUM: not fixes
 
@@ -444,6 +456,8 @@ Fix NV-27 and NV-29 together, because both are in the same effect.
 - **116 of 673** local rows are rejected by today's matcher: 77 DC permits, 36 NYC permits, 2 DC sales, 1 Denver permit.
 - The featured Navy Yard address, `1300 4TH ST SE`, holds 33 permits for `1300 44TH ST NE` and 21 for `1300 4TH ST NE`.
 - H5's row does not mention existing rows. The production count is unknown. A check is listed below.
+
+**Tool built:** `764e349`, 2026-12-25, `scripts/recheck_property_events.py`. Committed, not pushed. *Not resolved: the rows are still stored, and the delete is the owner's.* *Later (2026-12-25): with the final matcher the local count is 118 of 673, not 116. Three rows joined and one left; the report lists them. Production, read the same day: 6 of 429.*
 
 ## Post-base: `e6f86fa`
 
