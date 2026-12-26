@@ -325,6 +325,8 @@ The worst card covers 60% of its view. Two featured parcels are affected: Navy Y
 
 **Resolved:** `ade7431`, 2026-12-26, with `6936caf` (the search pool) and `b146851` (the featured card's year). Committed on branch `batch-5-6-imagery`, not merged, not pushed, not deployed. *Later (2026-12-26): a fourth tile exists for 7 of Navy Yard's 10 short years; 2012, 2014 and 2016 have two tiles in the collection and stay at 67.5%. Local, on a copy with the searches replayed: 56 of 368 short before, 14 of 398 after. 46 of the 56 now cover 95% of their view; the other 10 already use every tile their year has, and 4 newly fetched 2025 cards are short for the same reason. No card covers less than before. The requeue is shared with batch 5 and is the owner's; no prediction was written, by the owner's instruction. Report: `../2026-12-topo-and-aerial/REPORT.md`.*
 
+*Later (2026-12-26, evening): deployed 2026-12-26 as `0718df2` (API built 09:30:30Z). The NAIP requeue ran that evening for all 175 parcels: production went from 143 short cards on 29 parcels to 30 on 8 parcels, and 66 cards hold four tiles. The Navy Yard picture was re-rendered from 2023, four tiles (`28ef764`). The 30 keep their cards by the owner's call. `../2026-12-topo-and-aerial/WRITES.md`.*
+
 <details><summary>Query for the table above</summary>
 
 ```sql

@@ -553,6 +553,13 @@ async def _search_and_persist_source(
             else:
                 ledger.record(key, "absent", "no_scenes")
         elif key not in surviving:
+            # Accepted as latent (STATUS.md TA-2, owner, 2026-12-26): the
+            # point filter's rejects are not carried to the reconcile, so a
+            # Landsat or Sentinel-2 card stored for this year by an earlier
+            # run stays. Rests on no such stored card missing its parcel:
+            # 0 of 9,618 in production and 0 of 2,804 locally that day. If
+            # that count is ever above zero, pass the rejects as
+            # `suppressed`, as NAIP and topo do.
             ledger.record(key, "absent", "no_covering_item")
 
     # Group key -> the item ids this run positively identified as not
@@ -588,6 +595,14 @@ async def _search_and_persist_source(
                     # out of the detail string: the delete is authorised by
                     # *this* item being unservable, and a prose field is not
                     # a place to keep a machine's evidence.
+                    #
+                    # Accepted as latent (STATUS.md TA-6, owner, 2026-12-26):
+                    # on a pool cut at its item cap this names tiles although
+                    # a covering tile may be past the cut, which the topo
+                    # path guards against (TA-1). Rests on no NAIP pool
+                    # reaching the cap of 200: the largest seen locally is
+                    # 56, and the production requeue of that day wrote no
+                    # `indeterminate` NAIP row on 175 parcels.
                     suppressed_items.setdefault(suppressed_key, set()).update(tile_ids)
                 logger.warning(
                     "Suppressing imagery year with no covering tile",

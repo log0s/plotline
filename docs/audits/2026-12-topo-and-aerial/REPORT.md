@@ -6,6 +6,8 @@ SA-13, and the hand-overs TM-5 and TM-6. Eight code commits on branch
 not merged, not pushed, not deployed.** Production was read, read-only, and
 nothing was written to it. No prediction was written.
 
+*Later (2026-12-26, evening): merged, pushed and deployed that day as `0718df2`. The steps below were run that evening by a session under the owner's one-time authorization, split by source and with topo one parcel at a time. What was run and what it counted is in `WRITES.md`, beside this file. Two things here are wrong or overtaken: step 3 says "four worker slots", and the worker's concurrency is 2; and the owner's calls on TA-1 to TA-6 are in STATUS.md.*
+
 | # | Commit | Fix | Finding |
 |---|---|---|---|
 | 1 | `190fb6e` | A topo sheet is selected only if it contains the parcel | NV-05 |

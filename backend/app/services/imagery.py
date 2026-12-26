@@ -1287,6 +1287,10 @@ class SelectedScene:
 
         raw_props = item.get("properties")
         props: Mapping[str, object] = raw_props if isinstance(raw_props, dict) else {}
+        # Accepted as latent (STATUS.md TA-3, owner, 2026-12-26): a missing
+        # or null id would be stored as the text "None", the fault NV-62 fixed
+        # for topo. Rests on STAC requiring an id on every item; no stored
+        # scene has that one.
         item_id = str(item.get("id"))
 
         footprint_wkt, complaint = stac_service.extract_footprint_wkt(item)
