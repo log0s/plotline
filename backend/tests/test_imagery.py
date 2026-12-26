@@ -2300,6 +2300,145 @@ def test_a_recent_run_of_the_same_source_suppresses_the_backfill(db: Session) ->
     assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # SimpleNamespace
 
 
+# ── A failed source has a retry limit (STATUS.md NV-12) ──────────────────────
+
+
+def _earlier_failed_runs(
+    db: Session, parcel_id: uuid.UUID, source: str, count: int, status: str = "failed"
+) -> None:
+    """``count`` older requests of the parcel whose ``source`` task ended ``status``."""
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+
+    for index in range(count):
+        req = TimelineRequest(
+            id=uuid.uuid4(),
+            parcel_id=parcel_id,
+            status="failed",
+            sources=[source],
+            origin="backfill",
+            created_at=datetime.now(UTC) - timedelta(days=2 + index),
+        )
+        db.add(req)
+        db.add(
+            TimelineRequestTask(
+                id=uuid.uuid4(), timeline_request_id=req.id, source=source, status=status
+            )
+        )
+    db.commit()
+
+
+@pytest.mark.parametrize("status", ["failed", "partial"])
+def test_a_property_source_that_keeps_failing_stops_being_retried(db: Session, status: str) -> None:
+    """NV-12, the property trigger: a county layer that is gone, or one dead
+    layer of DC's seven, re-ran the whole pipeline every cooldown for ever.
+
+    Delete-the-fix: drop ``may_retry("property")`` and the third assertion
+    gets a request.
+    """
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _backfill_setup(db, status)
+    _earlier_failed_runs(db, parcel.id, "property", 1, status)  # type: ignore[attr-defined]  # SimpleNamespace
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    parcel, req = _backfill_setup(db, status)
+    _earlier_failed_runs(db, parcel.id, "property", 2, status)  # type: ignore[attr-defined]  # as above
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
+def test_a_census_source_that_keeps_failing_stops_being_retried(db: Session) -> None:
+    """NV-12, the census trigger. Delete-the-fix: drop ``may_retry("census")``."""
+    from app.models.parcels import TimelineRequestTask
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    def setup(earlier: int) -> tuple[object, object]:
+        parcel, req = _backfill_setup(db, "complete")
+        parcel.census_tract_id = "08031001702"  # type: ignore[attr-defined]  # SimpleNamespace
+        parcel.county = None  # type: ignore[attr-defined]  # as above
+        db.add(
+            TimelineRequestTask(
+                id=uuid.uuid4(),
+                timeline_request_id=req.id,  # type: ignore[attr-defined]  # ORM object
+                source="census",
+                status="failed",
+            )
+        )
+        db.commit()
+        _earlier_failed_runs(db, parcel.id, "census", earlier)  # type: ignore[attr-defined]  # as above
+        return parcel, req
+
+    parcel, req = setup(earlier=1)
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    parcel, req = setup(earlier=2)
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
+def test_a_missing_topo_task_stops_being_retried_once_topo_keeps_failing(db: Session) -> None:
+    """NV-12, the topo trigger: a full run from before topo existed, and
+    scoped topo runs since that all failed.
+
+    Delete-the-fix: drop ``may_retry("usgs_topo")``.
+    """
+    from sqlalchemy import delete
+
+    from app.models.parcels import TimelineRequestTask
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    def setup(earlier: int) -> tuple[object, object]:
+        parcel, req = _backfill_setup(db, "complete")
+        db.execute(
+            delete(TimelineRequestTask)
+            .where(TimelineRequestTask.timeline_request_id == req.id)  # type: ignore[attr-defined]  # ORM object
+            .where(TimelineRequestTask.source == "usgs_topo")
+        )
+        db.commit()
+        _earlier_failed_runs(db, parcel.id, "usgs_topo", earlier)  # type: ignore[attr-defined]  # SimpleNamespace
+        return parcel, req
+
+    parcel, req = setup(earlier=2)
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    parcel, req = setup(earlier=3)
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
+def test_a_ledger_group_out_of_retries_starts_no_backfill(db: Session) -> None:
+    """NV-12 through the page trigger: the third failed run in a row is the
+    last one a visit starts.
+
+    Delete-the-fix: let ``is_retryable`` ignore the streak.
+    """
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+    from app.services.imagery import maybe_refetch_for_backfill
+    from app.services.year_ledger import record_year_outcome
+
+    def fail_again(parcel_id: uuid.UUID, days_ago: int) -> None:
+        req = TimelineRequest(
+            id=uuid.uuid4(),
+            parcel_id=parcel_id,
+            status="complete",
+            sources=["landsat"],
+            origin="backfill",
+            created_at=datetime.now(UTC) - timedelta(days=days_ago),
+        )
+        task = TimelineRequestTask(
+            id=uuid.uuid4(), timeline_request_id=req.id, source="landsat", status="complete"
+        )
+        db.add_all([req, task])
+        db.commit()
+        record_year_outcome(db, task.id, "landsat", "1993", "failed", "read_timeout")
+
+    parcel, req, _ = _ledger_backfill_parcel(db)
+    fail_again(parcel.id, days_ago=3)  # type: ignore[attr-defined]  # SimpleNamespace
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    parcel, req, _ = _ledger_backfill_parcel(db)
+    fail_again(parcel.id, days_ago=3)  # type: ignore[attr-defined]  # as above
+    fail_again(parcel.id, days_ago=2)  # type: ignore[attr-defined]  # as above
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
 # ── The run a page follows (STATUS.md NV-08) ─────────────────────────────────
 
 

@@ -326,6 +326,36 @@ def test_from_ledger_needs_the_flag_to_reach_absent_api(
     assert len(with_flag[parcel_id]["census"]) == 1
 
 
+def test_from_ledger_needs_the_flag_to_reach_an_exhausted_group(
+    committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NV-12: three failed runs in a row end the self-running retries. The
+    operator's selection follows the same rule unless told the upstream is
+    back. Delete-the-fix: stop passing ``include_exhausted`` through."""
+    from tests.test_ledger_selection import _parcel, _record, _run
+
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+
+    parcel_id = _parcel(committing_db)
+    for age_hours in (30, 20, 10):
+        tasks = _run(committing_db, parcel_id, sources=("usgs_topo",), age_hours=age_hours)
+        _record(committing_db, tasks["usgs_topo"], "usgs_topo", "*", "failed", "stac_5xx")
+
+    without = script.select_from_ledger(
+        None, None, include_cloud_filtered=False, include_absent_api=False
+    )
+    with_flag = script.select_from_ledger(
+        None,
+        None,
+        include_cloud_filtered=False,
+        include_absent_api=False,
+        include_exhausted=True,
+    )
+
+    assert without == {}
+    assert sorted(with_flag[parcel_id]) == ["usgs_topo"]
+
+
 def test_groups_narrows_selection_within_a_source(
     committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:

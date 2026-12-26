@@ -50,6 +50,24 @@ def test_a_retired_year_is_reported_stale_not_hidden(
     assert by_group["2000"].stale is False
 
 
+def test_an_exhausted_group_is_reported_as_exhausted_not_as_retry(
+    committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NV-12: the report must not say ``retry`` for a group nothing retries."""
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+
+    parcel_id = _parcel(committing_db)
+    for age_hours in (30, 20, 10):
+        tasks = _run(committing_db, parcel_id, sources=("landsat",), age_hours=age_hours)
+        _record(committing_db, tasks["landsat"], "landsat", "1993", "failed", "read_timeout")
+    _record(committing_db, tasks["landsat"], "landsat", "1994", "failed", "read_timeout")
+
+    by_group = {r.group_key: r for r in script._fetch(None, str(parcel_id), None)}
+
+    assert by_group["1993"].policy == "exhausted"
+    assert by_group["1994"].policy == "retry"
+
+
 def test_stale_bucket_prints_the_retired_group(
     committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:

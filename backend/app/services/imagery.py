@@ -669,11 +669,34 @@ def maybe_refetch_for_backfill(
     making absence retryable is an operator's assertion that the request
     changed, not a default.
 
+    **Every trigger stops at the retry limit** (NV-12). A source whose last
+    ``FAILED_RETRY_LIMIT`` runs for this parcel all failed is not asked again
+    from here. Without that, a county layer that is gone, or an address the
+    property search cannot use, started a full run on every visit after the
+    cooldown, for ever. A run that succeeds resets the count.
+
     Caller is responsible for dispatching the Celery task on the returned
     request.
     """
+    from app.services import ledger as ledger_service
+
     if existing_req.status not in ("complete", "partial"):
         return None
+
+    streaks = ledger_service.failed_task_streaks(db, parcel.id)
+
+    def may_retry(source: str) -> bool:
+        if streaks.get(source, 0) < ledger_service.FAILED_RETRY_LIMIT:
+            return True
+        logger.info(
+            "Backfill suppressed — source reached its retry limit",
+            extra={
+                "parcel_id": str(parcel.id),
+                "source": source,
+                "failed_runs": streaks[source],
+            },
+        )
+        return False
 
     needs_refetch = False
 
@@ -687,7 +710,7 @@ def maybe_refetch_for_backfill(
             .scalars()
             .first()
         )
-        if not census_task or census_task.status == "failed":
+        if (not census_task or census_task.status == "failed") and may_retry("census"):
             needs_refetch = True
             logger.info(
                 "Census task missing or failed — refetch needed",
@@ -718,7 +741,8 @@ def maybe_refetch_for_backfill(
             # change — a new adapter, or a change to the coverage rule — can
             # move it, and that arrives as a deploy, not as a refetch.
             covered = prop_task is None or prop_task.coverage != "not_covered"
-            if covered and (not prop_task or prop_task.status in ("skipped", "partial", "failed")):
+            degraded = not prop_task or prop_task.status in ("skipped", "partial", "failed")
+            if covered and degraded and may_retry("property"):
                 needs_refetch = True
                 logger.info(
                     "Property task missing/skipped/partial/failed — refetch needed",
@@ -734,7 +758,7 @@ def maybe_refetch_for_backfill(
         .scalars()
         .first()
     )
-    if not topo_task:
+    if not topo_task and may_retry("usgs_topo"):
         needs_refetch = True
         logger.info(
             "USGS topo task missing — refetch needed",

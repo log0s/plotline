@@ -28,6 +28,7 @@ def _run(
     age_hours: float,
     declared: list[str] | None = None,
     deployed_sha: str | None = None,
+    task_status: str = "complete",
 ) -> dict[str, uuid.UUID]:
     """One timeline request with task rows, at a chosen age. Returns task ids."""
     request_id = uuid.uuid4()
@@ -53,9 +54,14 @@ def _run(
                 text(
                     "INSERT INTO timeline_request_tasks"
                     " (id, timeline_request_id, source, status)"
-                    " VALUES (:id, :request_id, :source, 'complete')"
+                    " VALUES (:id, :request_id, :source, :status)"
                 ).bindparams(bindparam("id", type_=Uuid()), bindparam("request_id", type_=Uuid())),
-                {"id": task_id, "request_id": request_id, "source": source},
+                {
+                    "id": task_id,
+                    "request_id": request_id,
+                    "source": source,
+                    "status": task_status,
+                },
             )
         db.commit()
     return task_ids
@@ -271,6 +277,93 @@ def test_indeterminate_is_retried_once_and_then_never() -> None:
     uncertainty, so the second answer is a code fix, not a third attempt."""
     assert ledger_service.is_retryable(_group("indeterminate", "item cap", attempts=1)) is True
     assert ledger_service.is_retryable(_group("indeterminate", "item cap", attempts=2)) is False
+
+
+def _landsat_1993_history(
+    factory: sessionmaker[Session], outcomes: tuple[str, ...]
+) -> ledger_service.LedgerGroup:
+    """One parcel's landsat 1993 over several runs, oldest first."""
+    parcel_id = _parcel(factory)
+    for index, outcome in enumerate(outcomes):
+        tasks = _run(
+            factory, parcel_id, sources=("landsat",), age_hours=10 * (len(outcomes) - index)
+        )
+        reason = "read_timeout" if outcome == "failed" else None
+        _record(factory, tasks["landsat"], "landsat", "1993", outcome, reason)
+    with factory() as db:
+        (group,) = ledger_service.latest_outcomes(db, parcel_id=parcel_id)
+    return group
+
+
+def test_a_group_that_failed_three_runs_in_a_row_is_not_retried_again(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-12: ``failed`` had no limit, so a search that could never succeed
+    started a run on every visit after the cooldown.
+
+    Delete-the-fix: return True for ``RETRY`` whatever the streak.
+    """
+    twice = _landsat_1993_history(committing_db, ("failed", "failed"))
+    assert twice.failed_streak == 2
+    assert ledger_service.is_retryable(twice)
+    assert not ledger_service.is_exhausted(twice)
+
+    thrice = _landsat_1993_history(committing_db, ("failed", "failed", "failed"))
+    assert thrice.failed_streak == ledger_service.FAILED_RETRY_LIMIT == 3
+    assert not ledger_service.is_retryable(thrice)
+    assert ledger_service.is_exhausted(thrice)
+    # The operator can still ask, by saying so.
+    assert ledger_service.is_retryable(thrice, include_exhausted=True)
+
+
+def test_the_streak_counts_back_from_the_latest_run_only(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """Attempts cannot stand in for the streak: three good runs and a bad one
+    is four attempts and one failure. And a success in between starts the
+    count again.
+
+    Delete-the-fix: count every failed row of the group and the second group
+    reads three.
+    """
+    regressed = _landsat_1993_history(committing_db, ("ok", "ok", "ok", "failed"))
+    assert (regressed.attempts, regressed.failed_streak) == (4, 1)
+    assert ledger_service.is_retryable(regressed)
+
+    reset = _landsat_1993_history(committing_db, ("failed", "failed", "ok", "failed"))
+    assert (reset.attempts, reset.failed_streak) == (4, 1)
+    assert ledger_service.is_retryable(reset)
+
+    healed = _landsat_1993_history(committing_db, ("failed", "failed", "failed", "ok"))
+    assert healed.failed_streak == 0
+    assert not ledger_service.is_exhausted(healed)
+
+
+def test_failed_task_streaks_count_back_from_each_sources_latest_run(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """The task-level count, for failures that leave no ledger row."""
+    parcel_id = _parcel(committing_db)
+    # Oldest first. Property: complete, then partial, then failed.
+    _run(committing_db, parcel_id, sources=("property", "naip"), age_hours=40)
+    _run(committing_db, parcel_id, sources=("property",), age_hours=30, task_status="partial")
+    _run(committing_db, parcel_id, sources=("property", "naip"), age_hours=20, task_status="failed")
+    # Landsat failed once, and a retry is in flight: the retry is the answer.
+    _run(committing_db, parcel_id, sources=("landsat",), age_hours=10, task_status="failed")
+    _run(committing_db, parcel_id, sources=("landsat",), age_hours=1, task_status="processing")
+    # Another parcel's failures are not this one's.
+    _run(
+        committing_db,
+        _parcel(committing_db),
+        sources=("census",),
+        age_hours=5,
+        task_status="failed",
+    )
+
+    with committing_db() as db:
+        streaks = ledger_service.failed_task_streaks(db, parcel_id)
+
+    assert streaks == {"property": 2, "naip": 1}
 
 
 def test_a_suppressed_group_is_never_retried(committing_db: sessionmaker[Session]) -> None:

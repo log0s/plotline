@@ -92,6 +92,14 @@ class LedgerRow:
     same_sha: bool
 
 
+def _policy(group: ledger_service.LedgerGroup) -> str:
+    """The retry column. ``exhausted`` is a failed group nothing self-running
+    retries any more, shown as such and not as ``retry``."""
+    if ledger_service.is_exhausted(group):
+        return "exhausted"
+    return ledger_service.retry_policy(group.outcome, group.reason)
+
+
 def _fetch(source: str | None, parcel: str | None, outcome: str | None) -> list[LedgerRow]:
     current_sha = get_settings().git_sha
     with SessionLocal() as db:
@@ -122,7 +130,7 @@ def _fetch(source: str | None, parcel: str | None, outcome: str | None) -> list[
                 reason=group.reason or "",
                 attempts=group.attempts,
                 reasons_seen=tuple(sorted(seen.get(key, ()))),
-                policy=ledger_service.retry_policy(group.outcome, group.reason),
+                policy=_policy(group),
                 stale=ledger_service.is_stale(group),
                 same_sha=(
                     group.outcome == "absent"

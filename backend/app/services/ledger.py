@@ -28,7 +28,7 @@ from sqlalchemy import Uuid, bindparam, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
-from app.models.parcels import TimelineRequest
+from app.models.parcels import TimelineRequest, TimelineRequestTask
 from app.services.imagery import attempted_group_keys
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,12 @@ def task_source_for(ledger_source: str) -> str:
 # collapses two attempts into one row without moving created_at. That pattern
 # had exactly one instance in the tree, ``heal_tract_vintage_gaps.py``, and
 # M3 deletes it — every path now goes through a new request.
+#
+# ``failed_streak`` is how many runs in a row, counting back from the latest,
+# recorded ``failed``. ``settled`` counts the rows from the newest down to
+# each one that are not ``failed``, so the rows where it is still zero are
+# that streak. ``attempts`` cannot stand in for it: three good runs and one
+# bad one is four attempts and a streak of one.
 _LATEST_SQL = """
 WITH ranked AS (
     SELECT r.parcel_id            AS parcel_id,
@@ -78,20 +84,32 @@ WITH ranked AS (
            y.detail               AS detail,
            r.created_at           AS run_at,
            r.deployed_sha         AS recorded_sha,
-           ROW_NUMBER() OVER (
-               PARTITION BY r.parcel_id, y.source, y.group_key
-               ORDER BY r.created_at DESC, y.created_at DESC
-           ) AS rn,
+           ROW_NUMBER() OVER newest_first AS rn,
            COUNT(*) OVER (
                PARTITION BY r.parcel_id, y.source, y.group_key
-           ) AS attempts
+           ) AS attempts,
+           SUM(CASE WHEN y.outcome = 'failed' THEN 0 ELSE 1 END) OVER (
+               newest_first ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+           ) AS settled
     FROM timeline_task_years y
     JOIN timeline_request_tasks t ON t.id = y.task_id
     JOIN timeline_requests r      ON r.id = t.timeline_request_id
     {parcel_filter}
+    WINDOW newest_first AS (
+        PARTITION BY r.parcel_id, y.source, y.group_key
+        ORDER BY r.created_at DESC, y.created_at DESC
+    )
+),
+streaked AS (
+    SELECT ranked.*,
+           SUM(CASE WHEN settled = 0 THEN 1 ELSE 0 END) OVER (
+               PARTITION BY parcel_id, source, group_key
+           ) AS failed_streak
+    FROM ranked
 )
-SELECT parcel_id, source, group_key, outcome, reason, detail, run_at, recorded_sha, attempts
-FROM ranked
+SELECT parcel_id, source, group_key, outcome, reason, detail, run_at, recorded_sha,
+       attempts, failed_streak
+FROM streaked
 WHERE rn = 1
 ORDER BY parcel_id, source, group_key
 """
@@ -121,6 +139,8 @@ class LedgerGroup:
     # None so existing keyword-only LedgerGroup(...) call sites (tests that
     # predate Y7) do not need updating for a field they have no opinion on.
     recorded_sha: str | None = None
+    # How many runs in a row, ending with the latest, recorded ``failed``.
+    failed_streak: int = 0
 
     @property
     def task_source(self) -> str:
@@ -162,6 +182,7 @@ def latest_outcomes(
                 run_at=raw["run_at"],
                 recorded_sha=raw["recorded_sha"],
                 attempts=int(raw["attempts"]),
+                failed_streak=int(raw["failed_streak"]),
             )
         )
     return result
@@ -184,6 +205,7 @@ RETRY_POLICY: dict[tuple[str, str | None], str] = {
     # The fetch was attempted and did not complete. Nothing about the world
     # has to change for a retry to be worth making — this is the whole reason
     # the outcome exists, and 33 of Crawford County 6563dedf's groups are it.
+    # Bounded by FAILED_RETRY_LIMIT below.
     ("failed", None): RETRY,
     # A candidate existed and was deliberately not served. Retrying
     # re-suppresses; the answer is reconciliation, not a refetch
@@ -210,6 +232,18 @@ RETRY_POLICY: dict[tuple[str, str | None], str] = {
     ("indeterminate", None): RETRY_ONCE,
     ("ok", None): NEVER,
 }
+
+
+# A source that has failed this many runs in a row is not asked again by
+# anything that runs by itself (NV-12). Without a limit, a search that can
+# never succeed started a run on every visit after the cooldown, for ever.
+# The same number bounds a failed group here and a failed task in
+# ``failed_task_streaks``. A run that succeeds resets the count, and so an
+# operator's requeue is what brings an exhausted source back.
+#
+# Each run already retries its own requests, so three runs is a dozen or so
+# refusals, at least twelve hours apart end to end at the six-hour cooldown.
+FAILED_RETRY_LIMIT = 3
 
 
 def retry_policy(outcome: str, reason: str | None) -> str:
@@ -254,14 +288,26 @@ def same_deployed_sha(group: LedgerGroup, current_sha: str | None) -> bool:
     return group.recorded_sha is not None and group.recorded_sha == current_sha
 
 
+def is_exhausted(group: LedgerGroup) -> bool:
+    """Whether a ``failed`` group has used up its retries."""
+    return (
+        retry_policy(group.outcome, group.reason) == RETRY
+        and group.failed_streak >= FAILED_RETRY_LIMIT
+    )
+
+
 def is_retryable(
     group: LedgerGroup,
     *,
     include_cloud_filtered: bool = False,
     include_absent_api: bool = False,
+    include_exhausted: bool = False,
     current_sha: str | None = None,
 ) -> bool:
     """Whether this group is worth another attempt under the given flags.
+
+    ``include_exhausted`` is the operator saying the upstream is worth asking
+    again. Nothing self-running passes it.
 
     ``current_sha`` gates the two flagged policies on top of the flag itself:
     an absent/* group recorded under the SHA now running has already been
@@ -274,7 +320,7 @@ def is_retryable(
         return False
     policy = retry_policy(group.outcome, group.reason)
     if policy == RETRY:
-        return True
+        return include_exhausted or not is_exhausted(group)
     if policy == RETRY_ONCE:
         return group.attempts <= 1
     if policy == NEEDS_CLOUD_FLAG:
@@ -291,6 +337,7 @@ def retryable_groups(
     sources: set[str] | None = None,
     include_cloud_filtered: bool = False,
     include_absent_api: bool = False,
+    include_exhausted: bool = False,
     current_sha: str | None = None,
 ) -> list[LedgerGroup]:
     """``latest_outcomes`` narrowed to what the policy says to retry."""
@@ -301,6 +348,7 @@ def retryable_groups(
             group,
             include_cloud_filtered=include_cloud_filtered,
             include_absent_api=include_absent_api,
+            include_exhausted=include_exhausted,
             current_sha=current_sha,
         )
     ]
@@ -344,3 +392,42 @@ def last_attempt_by_source(db: Session, parcel_id: uuid.UUID) -> dict[str, datet
         for source in sources or ():
             latest.setdefault(str(source), created_at)
     return latest
+
+
+# A task that ended with a known hole. ``partial`` is property's: some of the
+# county's queries failed.
+_DEGRADED_TASK_STATUSES = ("failed", "partial")
+
+
+def failed_task_streaks(db: Session, parcel_id: uuid.UUID) -> dict[str, int]:
+    """Per source: how many of the parcel's latest runs in a row ended degraded.
+
+    Counted back from the newest request that ran the source, across every
+    request of the parcel, and stopped by anything else: a run that completed,
+    was skipped, or is still in flight. A source absent from the result has a
+    streak of zero.
+
+    This is the task-level twin of ``LedgerGroup.failed_streak``. It exists
+    because not every failure reaches the ledger: property writes no ledger
+    rows, and a source that fails while saving loses the rows it staged.
+
+    Folded in Python for ``last_attempt_by_source``'s reason: a parcel holds
+    a handful of requests.
+    """
+    rows = db.execute(
+        select(TimelineRequestTask.source, TimelineRequestTask.status)
+        .join(TimelineRequest, TimelineRequest.id == TimelineRequestTask.timeline_request_id)
+        .where(TimelineRequest.parcel_id == parcel_id)
+        .order_by(TimelineRequest.created_at.desc())
+    ).all()
+
+    streaks: dict[str, int] = {}
+    settled: set[str] = set()
+    for source, status in rows:
+        if source in settled:
+            continue
+        if status in _DEGRADED_TASK_STATUSES:
+            streaks[source] = streaks.get(source, 0) + 1
+        else:
+            settled.add(source)
+    return streaks

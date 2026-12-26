@@ -34,6 +34,12 @@ decennial-2000 six-character tract trim needs) and
 the 40% cloud threshold). Without the flag they are never selected, by
 anything.
 
+A third flag is about time, not the request. A ``failed`` group whose last
+three runs all failed has used up its retries (``ledger.FAILED_RETRY_LIMIT``)
+and nothing self-running asks again. ``--include-exhausted`` selects it, for
+when the upstream is known to be answering. Naming a parcel without
+``--from-ledger`` runs it whatever the ledger says.
+
 Parcels with a request already in flight are skipped and logged; the batch
 continues, so re-running is safe.
 
@@ -237,6 +243,7 @@ def select_from_ledger(
     *,
     include_cloud_filtered: bool,
     include_absent_api: bool,
+    include_exhausted: bool = False,
     groups: list[str] | None = None,
     current_sha: str | None = None,
 ) -> dict[uuid.UUID, dict[str, list[ledger_service.LedgerGroup]]]:
@@ -271,6 +278,7 @@ def select_from_ledger(
             sources=ledger_filter(sources),
             include_cloud_filtered=include_cloud_filtered,
             include_absent_api=include_absent_api,
+            include_exhausted=include_exhausted,
             current_sha=current_sha,
         )
 
@@ -349,6 +357,12 @@ def main() -> None:
         "the request itself has changed (e.g. the decennial tract trim)",
     )
     parser.add_argument(
+        "--include-exhausted",
+        action="store_true",
+        help="Also select failed groups that have used up their retries "
+        "(three failed runs in a row) — for when the upstream is answering again",
+    )
+    parser.add_argument(
         "--groups",
         nargs="+",
         metavar="GROUP_KEY",
@@ -384,6 +398,7 @@ def main() -> None:
     for flag, name in (
         (args.include_cloud_filtered, "--include-cloud-filtered"),
         (args.include_absent_api, "--include-absent-api"),
+        (args.include_exhausted, "--include-exhausted"),
         (args.groups, "--groups"),
     ):
         if flag and not args.from_ledger:
@@ -430,6 +445,7 @@ def main() -> None:
             sources,
             include_cloud_filtered=args.include_cloud_filtered,
             include_absent_api=args.include_absent_api,
+            include_exhausted=args.include_exhausted,
             groups=args.groups,
             current_sha=get_settings().git_sha,
         )
