@@ -403,6 +403,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 
 **Resolved:** `60fdbcd`, 2026-12-25, in the adapter and on the page. Committed, not pushed. *Stored rows still carry the fee until the owner's `UPDATE` runs. Production held 77 such rows on 2026-12-25.*
 
+*Later (2026-12-26): deployed as `e6ebe59`. The `UPDATE` ran at 04:01:00Z under the owner's one-time authorization: 72 rows expected, 72 changed, 0 left.*
+
 **NV-22. A county renumbering described as a boundary change.** The sweep could not settle this without upstream calls. The repo already has the answer: `census.py:160-170` and the Racebrook report record that Connecticut's `09009157100` became `09170157100`, the same tract. Given that series, the code says "before the 2023 tract boundary change" and leaves 2023 out. No local parcel is in Connecticut.
 
 **NV-23. An outage described as a typo.**
@@ -458,6 +460,8 @@ Fix NV-27 and NV-29 together, because both are in the same effect.
 - H5's row does not mention existing rows. The production count is unknown. A check is listed below.
 
 **Tool built:** `764e349`, 2026-12-25, `scripts/recheck_property_events.py`. Committed, not pushed. *Not resolved: the rows are still stored, and the delete is the owner's.* *Later (2026-12-25): with the final matcher the local count is 118 of 673, not 116. Three rows joined and one left; the report lists them. Production, read the same day: 6 of 429.*
+
+**Resolved in production:** 2026-12-26T03:46:54Z, on worker image `e6ebe59`. Six rows expected, six deleted, under the owner's one-time authorization. Afterwards 0 of 423 stored rows fail the matcher, and 0 of 542 after the requeue. Record: `../2026-12-county-answers/WRITES.md`.
 
 ## Post-base: `e6f86fa`
 

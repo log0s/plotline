@@ -4,6 +4,8 @@
 docs commit that adds this file. **Committed, not pushed, not deployed.**
 Nothing was written to production.
 
+*Later (2026-12-26): deployed as `e6ebe59`. The three writes under "Steps for you after the push" were run by the session, under the owner's one-time authorization, in the order given there. CA-1 was decided: delete all six. What ran and what it left is in `WRITES.md`. This file is otherwise as committed.*
+
 Ids are the reconcile's (`../2026-12-reconcile/RECONCILE.md`) and the backlog
 review's (`../2026-12-backlog-review/BACKLOG-REVIEW.md`). New rows from this
 batch are CA-1 to CA-10 in `../2026-08-second-audit/STATUS.md`, section "County
