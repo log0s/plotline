@@ -67,6 +67,10 @@ jobs:
       # a base older than an app's real state hides a revert of that app's
       # config. Do not bring it back as a fallback.
       #
+      # This assumes every deploy goes through this workflow. A `fly deploy`
+      # by hand, or a re-run of an older run, is not seen here; a manual run
+      # with force_deploy restores every app (DG-1).
+      #
       # Reading the run list needs no `actions: read` only while this
       # repository is public: the token is tried first, then no token. If
       # neither answers, everything deploys on every push, with the warning
