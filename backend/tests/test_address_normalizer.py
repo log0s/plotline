@@ -422,6 +422,49 @@ def test_extract_search_terms(raw: str, expected: tuple[str, str]) -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw", "expected", "was"),
+    [
+        ("500 E ST SW, WASHINGTON, DC, 20024", ("500", "E"), "ST: the suffix of a lettered street"),
+        ("10 WEST ST, NEW YORK, NY, 10004", ("10", "WEST"), "ST: West read as a direction"),
+        ("1200 COURT PL, DENVER, CO, 80204", ("1200", "COURT"), "CT: no county stores it so"),
+        (
+            "100 AVENUE OF THE AMERICAS, NEW YORK, NY, 10013",
+            ("100", "AVENUE"),
+            "AVE: the name's first word, abbreviated as if it were the suffix",
+        ),
+    ],
+)
+def test_search_terms_keep_the_real_street_name(
+    raw: str, expected: tuple[str, str], was: str
+) -> None:
+    """NV-17: the reconcile's four examples.
+
+    Delete-the-fix: take the second normalized token and skip one direction,
+    as before, and each row returns what its third column says.
+    """
+    assert extract_search_terms(raw) == expected, was
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("245 PARK AVE, NEW YORK, NY, 10167", ("245", "PARK")),
+        ("350 5TH AVE, NEW YORK, NY, 10118", ("350", "5")),
+        ("1300 4TH ST SE, WASHINGTON, DC, 20003", ("1300", "4")),
+        ("1600 BROADWAY, DENVER, CO, 80202", ("1600", "BROADWAY")),
+        ("4800 N TELLURIDE ST, DENVER, CO, 80249", ("4800", "TELLURIDE")),
+        ("200 E Santa Clara St", ("200", "SANTA")),
+        ("2 West Loop Road", ("2", "LOOP")),
+        ("760 MAINE AVE SW, WASHINGTON, DC, 20024", ("760", "MAINE")),
+    ],
+)
+def test_search_terms_for_ordinary_streets_are_unchanged(
+    raw: str, expected: tuple[str, str]
+) -> None:
+    assert extract_search_terms(raw) == expected
+
+
+@pytest.mark.parametrize(
     ("raw", "expected"),
     [
         ("12804 EMERSON ST, THORNTON, CO, 80241", "THORNTON"),

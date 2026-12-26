@@ -47,9 +47,6 @@ DIRECTIONAL_MAP = {
     "SOUTHWEST": "SW",
 }
 
-# Two-letter directional abbreviations, plus the spelled-out forms
-DIRECTIONALS = set(DIRECTIONAL_MAP) | set(DIRECTIONAL_MAP.values())
-
 # What normalize_address leaves behind for a direction and for a street type.
 DIRECTION_ABBREVIATIONS = frozenset(DIRECTIONAL_MAP.values())
 STREET_SUFFIXES = frozenset(SUFFIX_MAP.values())
@@ -75,6 +72,11 @@ def normalize_address(address: str) -> str:
     turn "EASTON ST" into "E ON ST" and "1ST AVE" into "1 AVE" for the
     wrong reason.
     """
+    return " ".join(_normalize_token(raw) for raw in _clean_tokens(address))
+
+
+def _clean_tokens(address: str) -> list[str]:
+    """Uppercase tokens with punctuation and unit designators removed."""
     addr = address.upper().strip()
     # Periods are dropped rather than spaced: "N.W." has to survive as one
     # token, or the quadrant splits into {N, W} and stops matching "NW".
@@ -83,14 +85,34 @@ def normalize_address(address: str) -> str:
     # designator must be a standalone token — without the \b this regex
     # eats street names like WEBSTER, STERLING, or CAPTAIN from the inside.
     addr = re.sub(r"\s+(?:APT|UNIT|STE|SUITE)\b\s*\S*|\s*#\s*\S*", "", addr)
+    return addr.split()
 
-    tokens: list[str] = []
-    for raw in addr.split():
-        token = SUFFIX_MAP.get(raw, raw)
-        token = DIRECTIONAL_MAP.get(token, token)
-        ordinal = _ORDINAL_RE.match(token)
-        tokens.append(ordinal.group(1) if ordinal else token)
-    return " ".join(tokens)
+
+def _strip_ordinal(token: str) -> str:
+    ordinal = _ORDINAL_RE.match(token)
+    return ordinal.group(1) if ordinal else token
+
+
+def _normalize_token(raw: str) -> str:
+    token = SUFFIX_MAP.get(raw, raw)
+    return _strip_ordinal(DIRECTIONAL_MAP.get(token, token))
+
+
+def _name_span(rest: list[str]) -> tuple[int, int]:
+    """Where the street name sits in the normalized tokens after the number.
+
+    Read from the outside in, so a lettered street keeps its name:
+    ``E ST SW`` is E Street, not a street with no name and an E prefix.
+    Each step leaves at least one word for the name.
+    """
+    start, end = 0, len(rest)
+    if end - start >= 2 and rest[end - 1] in DIRECTION_ABBREVIATIONS:
+        end -= 1
+    if end - start >= 2 and rest[end - 1] in STREET_SUFFIXES:
+        end -= 1
+    if end - start >= 2 and rest[start] in DIRECTION_ABBREVIATIONS:
+        start += 1
+    return start, end
 
 
 def extract_search_terms(address: str) -> tuple[str, str]:
@@ -98,18 +120,20 @@ def extract_search_terms(address: str) -> tuple[str, str]:
 
     Returns (street_number, street_name_start).
     Example: "1600 Pennsylvania Ave NW" → ("1600", "PENNSYLVANIA")
-    """
-    normalized = normalize_address(address)
-    parts = normalized.split()
-    if len(parts) < 2:
-        return (parts[0] if parts else "", "")
 
-    street_number = parts[0]
-    # Skip directional prefix if present (e.g., "E 49TH AVE")
-    idx = 1
-    if parts[idx] in DIRECTIONALS and len(parts) > 2:
-        idx = 2
-    return street_number, parts[idx] if idx < len(parts) else parts[1]
+    The word is found the way the matcher finds the name, and returned as
+    the address spells it, not as ``normalize_address`` abbreviates it.
+    Taking the second token and skipping one direction used to return the
+    suffix for a lettered street (``500 E ST SW`` gave ``ST``), and an
+    abbreviation no county stores for a name that is also a street type
+    (``1200 COURT PL`` gave ``CT``) (NV-17). The ordinal ending is still
+    dropped: NYC DOB stores ``17``, not ``17TH``.
+    """
+    raw = _clean_tokens(_street_line(address))
+    if len(raw) < 2:
+        return (raw[0] if raw else "", "")
+    start, _ = _name_span([_normalize_token(token) for token in raw[1:]])
+    return raw[0], _strip_ordinal(raw[1 + start])
 
 
 def city_from_address(address: str) -> str | None:
@@ -167,25 +191,16 @@ class _Street:
 
 
 def _parse_street(address: str) -> _Street | None:
-    """Take apart a clean street line, the parcel's side of a comparison.
-
-    Read from the outside in, so a lettered street keeps its name:
-    ``500 E ST SW`` is E Street, not a street with no name and an E prefix.
-    Each step leaves at least one word for the name.
-    """
+    """Take apart a clean street line, the parcel's side of a comparison."""
     tokens = normalize_address(_street_line(address)).split()
     if len(tokens) < 2:
         return None
     number, rest = tokens[0], tokens[1:]
-    directions: set[str] = set()
-    suffix = None
-    if len(rest) >= 2 and rest[-1] in DIRECTION_ABBREVIATIONS:
-        directions.add(rest.pop())
-    if len(rest) >= 2 and rest[-1] in STREET_SUFFIXES:
-        suffix = rest.pop()
-    if len(rest) >= 2 and rest[0] in DIRECTION_ABBREVIATIONS:
-        directions.add(rest.pop(0))
-    return _Street(number, tuple(rest), suffix, frozenset(directions))
+    start, end = _name_span(rest)
+    after = rest[end:]
+    suffix = after[0] if after and after[0] in STREET_SUFFIXES else None
+    directions = [*rest[:start], *(t for t in after if t in DIRECTION_ABBREVIATIONS)]
+    return _Street(number, tuple(rest[start:end]), suffix, frozenset(directions))
 
 
 def _read_tail(tail: list[str]) -> tuple[str | None, str | None] | None:
