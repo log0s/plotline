@@ -49,9 +49,14 @@ before today stands. The open ones are:
 
 | | Resolved | Partially resolved | Accepted | Open |
 |---|---|---|---|---|
-| High (6) | 6 | 0 | 0 | 0 |
+| High (6) | **5** | **1** | 0 | 0 |
 | Medium (12) | **6** | **3** | **1** | **2** |
 | Low (12) | 6 | 3 | **2** | **1** |
+
+*2026-12-26: H1 moves Resolved → Partially resolved. Nothing regressed: its
+decennial half was never fixed and has been deferred since 2026-08
+("Deferred, not accepted"). The H1 row and this count overstated it. Found by
+the UI restyle investigation (UR-S12). Only this row was re-tallied.*
 
 *2026-12-24, applying the 2026-12-12 reconcile: M7, L1 and L3 move Open →
 Accepted. The table had no column for that, so one is added instead of leaving
@@ -122,11 +127,14 @@ own addendum.
 | 329a8a6, 41f7e76, 03867c4, cb088f8, 87bf025 | NORM-1 (imagery normalization **step 4** — `imagery_snapshots` retired from the code, built as **two deploys**: the code cutover `329a8a6` plus the probe helper `41f7e76` and migration 0018's footprint CHECK `03867c4`, then migration 0019's DROP `cb088f8` which **ships alone**; prediction `87bf025` committed before the local fleet sweep and scored after, neither half edited. **BUILT AND RUN LOCALLY ONLY — NOT DEPLOYED, NOT DROPPED IN PRODUCTION** *(true when written; superseded 2026-08-29T23:04:25Z — deploy-1 `03867c4` is deployed and swept, see the row above. Migration 0019's DROP remains local and unpushed, so the "not dropped" half still holds; **superseded again 2026-09-07T03:23:59Z — `cb088f8` deployed as part of `bac725c` and the table is dropped, so neither half holds any longer**)*. Local: three fleet sweeps over 45 parcels, `imagery_snapshots` **+0 on all seven `pg_stat_user_tables` counters** across the scored one, 7 of 7 invariants at 0, landsat conserved 43 × 45, suite 749/16 with the table present and again with it dropped), **NORM-14 CLOSED** (the accepted atomicity gap is gone, not narrowed), NORM-13 (the `imagery_snapshots` arm now closes with the table), NORM-20 (the predicted test carnage, resolved), and four new rows NORM-32, NORM-33, NORM-34, NORM-35 |
 | bac725c, and the record commits alongside it | NORM-1 (**step 4's DEPLOY-2 — the DROP — DEPLOYED as `bac725c` and VERIFIED, 2026-09-07**. The owner pushed `main`; migration 0019 (`cb088f8`, an ancestor of the deployed head by `git merge-base --is-ancestor`) applied at **2026-09-07T03:23:59Z** and **`imagery_snapshots` no longer exists** — `to_regclass` NULL, its indexes and constraints absent from `pg_catalog`, `pg_stat_user_tables` no longer listing it, and `scripts/snapshot_reads.py` printing `not present` in the mode its own docstring specifies. The cooling span closed at **8 days 3 h 16 m 40 s with +0 on all seven counters** and `stats_reset` NULL throughout. Seven serving surfaces smoked read-only, all 200, including a rendered Landsat tile through the `/stac` callback and a parcel created *inside* the span. 7 of 7 invariants at 0, landsat 43 × 192. **Zero production writes by the session.** `../2026-08-normalization/STEP4-DROP-REPORT.md`), **NORM-13** (the `imagery_snapshots` arm closes with the table), **NORM-37** (resolved — the script shipped), NORM-36 (observed again), NORM-39 (the API is deployed again), and one new row **NORM-40** |
 
-## High — all resolved
+## High
+
+*2026-12-26: this heading read "High — all resolved" until the H1 correction
+below. H2 to H6 are unchanged.*
 
 | # | Commit | Verified at |
 |---|---|---|
-| H1 Housing chart | 6def10c, 1c1c069 | `census.py:57-64`; `scripts/backfill_census_housing.py` |
+| H1 Housing chart | 6def10c, 1c1c069. **ACS half only. The decennial half is open, and deferred.** | `census.py:57-64`; `scripts/backfill_census_housing.py`. *Corrected 2026-12-26 (UR-S12): this row read as fully resolved. `6def10c` fetches total housing units, so the chart renders its ACS years. A decennial year (2000, 2010, 2020) still cannot appear: the decennial configs carry no owner/renter split (`_DECENNIAL_CONFIGS`, `census.py:88`), and `HousingChart.tsx:33-37` requires one. `HousingChart.test.tsx:63` expects that failure with `it.fails`. **The deferral is recorded under "Deferred, not accepted", at "H1's decennial half".** NV-40 waits on the same work, and `backfill_census_housing.py` must not be run before it. `census.py:57-64` was valid on 2026-08-03; at `e6ebe59` the ACS housing variables are at `census.py:142-146`.* |
 | H2 Log context | 90ea416 | `logging_config.py:28`; `celery_app.py:63-74` |
 | H3 Demographics cache | 90ea416 | `demographics.py:37` |
 | H4 Property outage | 256ed32 | `county_adapters.py:35-42,113-128`; `timeline.py:683-697`. *Later, 2026-08-27 (`48b7fd8`): the all-queries rule is unchanged and still the `failed` test, but it is no longer the only outcome below success — a property task now has `partial` for "some queries failed, some did not", which is the gap Z3 named. See Z3 and the `../2026-08-property-outcomes/REPORT.md` §4.* |
@@ -1653,8 +1661,8 @@ date, 2026-12-12.*
 | NV-28 | **Open. FIX, batch 8.** | **"Refresh the page to try again" never tries again**, because the failed run id survives a refresh. |
 | NV-29 | **Open. FIX, batch 8, with NV-27.** | **A cached page opens with nothing selected and asks for the run twice.** |
 | NV-30 | **Deferred.** Trigger: a stranded run reported after NV-13. | **The page polls a stranded run for as long as the tab is open.** *Later (2026-12-24): NV-13's fix did not remove this. A stranded row still reads `queued` or `processing` until a worker boot. See DS-1 and DS-2.* |
-| NV-31 | **Open. FIX, batch 8.** | **Failed or unsent requests are worded as "nothing found".** The banners are right, the text below them is not. |
-| NV-32 | **Deferred.** Trigger: batch 8's edit of `Timeline.tsx`. | **Arrow keys are taken from the search box.** |
+| NV-31 | **Open. FIX, batch 8.** | **Failed or unsent requests are worded as "nothing found".** The banners are right, the text below them is not. *Later (2026-12-26): the UI restyle investigation found the panel sentence again (UR-S8). The owner's triage there is to reproduce it. This row's status is unchanged.* |
+| NV-32 | **Deferred.** Trigger: batch 8's edit of `Timeline.tsx`. | **Arrow keys are taken from the search box.** *Later (2026-12-26): found again by the UI restyle investigation (UR-S2). The owner's triage there: it rides with build 1 (UR-B1), the timeline axis, which also edits `Timeline.tsx`. Which of build 1 and batch 8 comes first is not stated; the trigger above is not withdrawn.* |
 | NV-34 | **Open. FIX, batch 8.** | **On phones the home-value line has no scale of its own.** |
 | NV-36 | **Resolved:** `d6657b0`, 2026-12-25. **Deployed 2026-12-25 and proven by run #162** (`51866804756`, push of `91058ad`). Its diff from `cb07704` was exactly `fly.toml` and `fly.worker.toml`. `test` ran (834 passed), then `deploy-api` (v108) and `deploy-worker` (v100) ran and passed; `deploy-titiler` and `test-frontend` were skipped. Before the fix the same push skipped `test` and both deploys. In effect since run #161 (`51866354998`, push of `cb07704`). The failed-test half has not been seen in a real run. *Earlier deploy state follows.* **Committed, not pushed.** `test` now runs when the `api` or `worker` filter matches, and the `backend` filter is gone, so the deploy jobs' own condition can no longer be true while `test` is skipped. No status function was added: a failed test still skips both deploys. **Not seen in a real run.** The proof is the comment-only commit to `fly.toml` and `fly.worker.toml` that ends the batch; the owner pushes it after the first push is green. `../2026-12-deploy-gaps/REPORT.md`. *Earlier status follows.* **Open. FIX, batch 10, with Z7.** | **A push that changes only `fly.toml` or `fly.worker.toml` does not deploy, and CI is green.** Happened on 2026-04-23, run `24850635284`. |
 | NV-39 | **Accepted.** | `docker-compose.prod.yml` is invalid, so `make prod` stops at once. Production is on Fly. If it is ever repaired, it would publish the database and Redis ports. Prefer deleting it. |
@@ -1672,7 +1680,69 @@ date, 2026-12-12.*
 | NEW-2 | **Accepted.** | A search refused with 403 is recorded `failed` and retried later. Promote it if production shows any that persist. |
 | NEW-3 | **Deferred.** Trigger: a row-cap warning after batch 2. | A capped county answer is only logged, and the task still says `complete`. *Later (2026-12-25): still deferred; batch 2 did not widen. The caps that are only logged, after batch 2: Denver permits 100 per layer, Adams 100, DC permits 50 per layer, NYC permits 100, San Jose 100 per resource with no order, DC sales 1000, NYC sales 1000. The warning to watch for after the batch 2 requeue is `query hit its row cap` in the worker's log (ArcGIS, Socrata and CKAN each log it).* |
 | NEW-4 | **Deferred.** Trigger: `rows_matched` above the stored count. | A property row with no id is dropped silently (`timeline.py:1452`). |
-| Queue order | **Set by the owner, 2026-12-24.** *Later (2026-12-25): batch 10 is committed, not pushed (`d6657b0`, `de8dab8`, `1de7041`).* *Later, same day: batch 10 is deployed, runs #161 and #162.* | **From here: DS-1, 10, 2, 3, 4, 5 and 6 with one shared requeue, 7 with 9, 8, then SL-9.** The numbers are the reconcile's batches (`../2026-12-reconcile/RECONCILE.md`, the merged fix queue). That file is frozen and still shows the old order. Batch 1 is done (`d883ed5`, `6aebcde`). Batch 11 is dropped (NV-06). **Batch 10 also adds a concurrency group to `deploy.yml`.** *Fact, not part of the decision: `deploy.yml` has had a workflow-level group, `deploy-production`, since OD-1 (`6b99e55`). What batch 10 adds beyond it is not decided here.* *Later (2026-12-25 UTC), by the owner: **batch 10 no longer adds a concurrency group, because OD-1 did. What is left of batch 10 is Z7 and NV-36.*** Rows above that say "alone" or name a batch keep the reconcile's wording unless a decision of this date changed them. *Later (2026-12-25): batch 2 is committed, not pushed: `e67e6fd`, `bfaaed2`, `e477f25`, `9cf0b0a`, `84e6eef`, `db3410c`, `908f3e4`, `06d337c`, `f5df0ee`, `60fdbcd`, `764e349`, `67dfba9`. The requeue, the REC-1 delete and the DC `UPDATE` are the owner's, after the deploy.* |
+| Queue order | **Set by the owner, 2026-12-24.** *Later (2026-12-25): batch 10 is committed, not pushed (`d6657b0`, `de8dab8`, `1de7041`).* *Later, same day: batch 10 is deployed, runs #161 and #162.* | **From here: DS-1, 10, 2, 3, 4, 5 and 6 with one shared requeue, 7 with 9, 8, then SL-9.** The numbers are the reconcile's batches (`../2026-12-reconcile/RECONCILE.md`, the merged fix queue). That file is frozen and still shows the old order. Batch 1 is done (`d883ed5`, `6aebcde`). Batch 11 is dropped (NV-06). **Batch 10 also adds a concurrency group to `deploy.yml`.** *Fact, not part of the decision: `deploy.yml` has had a workflow-level group, `deploy-production`, since OD-1 (`6b99e55`). What batch 10 adds beyond it is not decided here.* *Later (2026-12-25 UTC), by the owner: **batch 10 no longer adds a concurrency group, because OD-1 did. What is left of batch 10 is Z7 and NV-36.*** Rows above that say "alone" or name a batch keep the reconcile's wording unless a decision of this date changed them. *Later (2026-12-25): batch 2 is committed, not pushed: `e67e6fd`, `bfaaed2`, `e477f25`, `9cf0b0a`, `84e6eef`, `db3410c`, `908f3e4`, `06d337c`, `f5df0ee`, `60fdbcd`, `764e349`, `67dfba9`. The requeue, the REC-1 delete and the DC `UPDATE` are the owner's, after the deploy.* *Later (2026-12-26), by the owner: **UR-S7 (a real 0% owner-occupied is treated as missing) is appended to the queue.** No batch number was given. Its place against SL-9, which is to be built last, is not stated. The row is in "UI restyle investigation". The restyle's two builds (UR-B1, UR-B2) are not in this queue.* |
+
+## UI restyle investigation (2026-12-25)
+
+Report: `../2026-12-ui-restyle/INVESTIGATION.md` (frozen, `eb41759`), with its
+SQL in `queries/`. It came from a report-only session that was told not to
+touch this file, so until now its findings and the owner's decisions on them
+were in no living record. The date in the heading is the report's. **The
+decisions and the triage below are the owner's, recorded 2026-12-26 UTC.**
+
+**Nothing here is built, fixed or deployed.** This batch changed this file
+only, so no decision below has a code comment yet; the builds place them.
+Local counts are from the 51-parcel development database, not production. The
+report's line numbers are valid at `bfaaed2`. Each one copied here was read
+again at `e6ebe59`, and none had moved.
+
+Ids are new. UR-Q is an open question from the report's section 9, UR-B a
+scope decision, UR-S a surprise from its section 8. Letters (a) to (g) are the
+candidates in its section 7.
+
+**The ten open questions.**
+
+| # | Status | Where it stands |
+|---|---|---|
+| UR-Q1 | **Closed by the owner.** | **Where the mockup's data came from: it was invented.** Production does not serve quarterly Sentinel-2 cards. The O6 row ("Ops audit") already records the fleet at 12 or fewer Sentinel-2 cards per parcel after the 2026-08-25 sweeps, so nothing needs re-measuring there. See UR-S14. |
+| UR-Q2 | **Decided by the owner.** | **Property events come off the thumbnail strip by default and get their own lane on the new axis.** Clicking a mark opens the existing event detail (`EventDetail.tsx`). The strip's event toggles stay. Why: a permit has no image, and event tiles are the longest part of the longest strip, 99 of 168 items on local `31318d57`. Built in UR-B1. *(This session's reading, not the owner's words: the toggles stay and start off.)* |
+| UR-Q3 | **Decided by the owner.** | **Owner-occupied uses each parcel's first ACS year as its baseline, and the card states that year.** Locally the first year is 2009 on 22 parcels, 2012 on 24, 2015 on 2, and 2 have none. Why: decennial tenure is a backend and backfill change, not a restyle. *(This session's link: that change is the fetch work H1's decennial half waits on, under "Deferred, not accepted".)* |
+| UR-Q4 | **Decided by the owner.** | **No number or line crosses the 2020 tract seam.** Stat cards reuse the backend's single-tract rule (`_comparable_span`, `demographics.py:222-246`). Why: rows either side of the seam describe different areas. Stapleton reads 11,430 people in 2018 and 6,848 in 2020, which is a smaller polygon and not a decline. 22 of 49 local parcels have the seam, and for them a baseline starts in 2020 or 2021. |
+| UR-Q5 | **Decided by the owner. Not built.** | **The demographics endpoint returns structured change fields beside the prose strings. The frontend does no arithmetic.** Why: the seam logic stays in one place. Part of UR-B2. The prose rule has two open defects a structured field would copy: "declined 0%" (L12, queue batch 9) and UR-S7. |
+| UR-Q6 | **Decided by the owner.** | **No "See coverage" link.** The banner keeps listing the supported counties inline, as `UnsupportedCountyBanner.tsx` does today. Why: no coverage page or route exists. |
+| UR-Q7 | **Decided by the owner.** | **Zero property records stays silent**, as `DemographicsPanel.test.tsx:43-64` pins it today. Why: records are matched by address, so "no records" would claim more than was checked. |
+| UR-Q8 | **Decided by the owner.** | **Nothing in the current panel is removed. Stat cards go on top of it.** Why: the mockup has no place for the per-source status and failure rows. The report's B4 lists what else it has no place for. |
+| UR-Q9 | **Decided by the owner.** | **Mobile is unchanged. The axis is desktop-only.** Why: a full axis is 2.5 px per year at 390 px. |
+| UR-Q10 | **Decided by the owner.** | **A topo tick sits at its publication year and is drawn differently from acquisition dates. The label stays "USGS Topo". The stretch before 1984 is compressed, so that 1984 onward gets most of the width.** Why: a publication year is not an acquisition date, and "Historic" would suggest imagery. The axis is therefore not linear across 1984. |
+
+**Scope.**
+
+| # | Status | Where it stands |
+|---|---|---|
+| UR-B1 | **Decided by the owner. Not started.** | **Build 1 is the timeline axis:** candidate (a), one lane per source, and candidate (c), a pointer that snaps to the nearest capture, plus the event lane of UR-Q2. Selection commits on click only; hover shows a label. **It starts by adding tests for the timeline behaviours it touches.** The timeline has no tests today (report C3). It carries UR-S2, UR-S3 and UR-S4, and UR-Q9 and UR-Q10 bind it. Its place against the queue ("Queue order") is not stated. |
+| UR-B2 | **Decided by the owner. Not scheduled.** | **Build 2 is the stat cards, candidate (e), with the endpoint fields of UR-Q5.** UR-Q3, UR-Q4 and UR-Q8 bind it. **The single availability banner, candidate (f), waits for it.** Until then the two banners and their two sources stay as they are (report B3). |
+| UR-B3 | **Dropped by the owner.** | **Four things are not built:** the draggable bracket (b); Sentinel-2 stacking (d), whose premise was false (UR-Q1); the county parcel number in (g), which is not data anywhere (report B5, and see UR-S13); and the "See coverage" link (UR-Q6). **Not covered by any decision here:** the rest of (g), a collapsible Details block for the coordinates, tract and parcel id rows. Under UR-Q8 those rows stay as they are. |
+
+**The fourteen surprises.** The numbers are the report's. The triage is the
+owner's. Where this session adds a view or a link to an older row, it is
+marked as the session's.
+
+| # | Status | Where it stands |
+|---|---|---|
+| UR-S1 | **Recorded, no action.** | **Two fixture-looking parcels are in the local database:** `11111111-2222-3333-4444-555555555555` and `22222222-3333-4444-5555-666666666666`, created 2026-08-28, with null county and tract and 71 and 66 imagery cards. They are in every local count in the report. Local only. |
+| UR-S2 | **Rides with build 1 (UR-B1). Not queued separately.** | **Arrow keys are captured for the whole page** (`Timeline.tsx:199-223`): the listener is on `document` and never checks the event target. **This is NV-32.** The report read it from code; the reconcile had reproduced it on 2026-12-12. NV-32's row points here. |
+| UR-S3 | **Rides with build 1 (UR-B1). Not queued separately.** | **Leaving compare mode leaves nothing selected.** Entering clears the selection (`store.ts:32`), nothing restores it, and auto-select runs once per parcel (`ExplorePage.tsx:107-110`). `?snap=` stays in the URL. Read from code, not reproduced. *(This session's link: NV-29, batch 8, is about the same one-shot guard.)* |
+| UR-S4 | **Rides with build 1 (UR-B1). Not queued separately.** | **Arrow keys still select in compare mode** (`Timeline.tsx:199-218` has no compare check). The selection and `?snap=` change, and no visible map shows either. Read from code, not reproduced. |
+| UR-S5 | **Recorded, no action.** | **Classes that match nothing.** `scrollbar-thin scrollbar-thumb-navy-700 scrollbar-track-transparent` (`Timeline.tsx:493`, `DemographicsPanel.tsx:143`): no scrollbar plugin is installed (`tailwind.config.js:46`), so the thin scrollbar they ask for is not applied. `bg-navy-850` (`Timeline.tsx:737`) is not a token; an inline style covers it (`:739`). |
+| UR-S6 | **To investigate.** | **The imagery list sends signed blob URLs the frontend never reads.** `cog_url` and `additional_cog_urls` carry SAS tokens to the browser, and the frontend uses only the array's length. Every list call signs them (`api/v1/imagery.py:218-237`, through `sign_pc_url`). **The question: does each list call make upstream signing requests, or only reuse cached tokens?** Not traced. Listed under "To investigate". |
+| UR-S7 | **Open. FIX, appended to the queue by the owner.** | **A real 0% owner-occupied is treated as missing.** Both sites test truthiness: `demographics.py:296` and `NeighborhoodSnapshot.tsx:15`. Local Hudson Yards 2021 is 0 of 487. Not fixed. No batch number was given; see "Queue order". *(This session's note, not a decision: the backend site is in `compute_subtitles`, the function batch 9 edits for "declined 0%" at `demographics.py:271` and `:286`, and UR-B2's owner-occupied card would read the same value.)* |
+| UR-S8 | **To investigate: reproduce it.** | **"No census or property records found for this address." may render when nothing was asked** (`DemographicsPanel.tsx:119-121`): both requests still disabled and no task status known. The report read it from code. Listed under "To investigate". **This session's view, beside the owner's triage:** this is the panel half of NV-31 (the sweep's site 4, `DemographicsPanel.tsx:58-126`), which the reconcile confirmed on 2026-12-12 and queued as a FIX in batch 8. So the defect already has a row and a slot. The reconcile says "confirmed" for NV-31 and "reproduced" only for NV-26 to NV-29 and NV-32, so a reproduction is still new information. Batch 8's regression test would supply it without a separate investigation. NV-31's row points here. |
+| UR-S9 | **Recorded, no action.** | **The unsupported-county banner with no county reads "…not yet available for this County."** (`UnsupportedCountyBanner.tsx:28-32`). |
+| UR-S10 | **Recorded, no action.** | **Auto-select can settle on the wrong card during a live run.** It fires on the first non-empty batch (`ExplorePage.tsx:105-118`), so if Landsat lands before NAIP the latest Landsat card stays selected. Read from code, not reproduced. **This session's view, beside the owner's triage:** every first search of a new address is a live run, so this is the first page a new visitor sees, and NV-29's fix in batch 8 edits the same guard. This session would let it ride with batch 8 instead of taking no action. How often Landsat lands first is not measured. |
+| UR-S11 | **Recorded, no action.** | **Two comments date from the quarterly era:** `api/v1/imagery.py:214` ("80+ URLs (e.g. Rodanthe with full Sentinel-2 stack)") and `:664` ("one session warms ~80 snapshots"). Local parcels hold 64 to 73 cards, and Rodanthe 64. The second comment is the stated ground for the 120 per minute warmup limit (SEC-3); 73 is still inside it. |
+| UR-S12 | **Record corrected, 2026-12-26.** | **H1 disagreed with itself.** Its row read as fully resolved while `HousingChart.test.tsx:63` expects the decennial half to fail. The H1 row now says which half is open and points at the deferral ("Deferred, not accepted", "H1's decennial half"). The Summary's High count and the section heading said the same false thing and are corrected with it. |
+| UR-S13 | **Checked against queue batch 2, 2026-12-26: explained. No new defect.** | **The local Navy Yard parcel's events span 38 DC lots** (`queries/10_county_parcel_numbers.sql`). The report asked whether that is a district-sized address or a loose match. It is both. Local `800643ba` (`1300 4TH ST SE`) holds 128 rows on 38 lots. Batch 2's matcher rejects 60 of them, all permits, on 8 lots: those are REC-1's rows, and the local delete has not run. It keeps 68 (52 permits, 16 sales), every one at `1300 4TH ST SE` with or without a unit, on 30 lots; 6 of the 68 carry no lot number. No lot is on both sides. So once REC-1's delete runs the address still spans 30 lots, and that is one building's units, not a matching fault (CA-9: 16 sales, 16 lots). It is also why no single county parcel number can be shown for it (UR-B3). Read-only, local database, matcher at `e6ebe59`. Production's Navy Yard parcel holds 69 rows with 1 failing (REC-1); its lots were not counted. |
+| UR-S14 | **Recorded, no action.** | **The mockup's data does not match what the code produces.** It shows 96 captures and cards three months apart; the code yields at most 3 cards a year, and local parcels top out at 73. Explained by UR-Q1: the data was invented. |
 
 ## County property answers: queue batch 2 (2026-12-25)
 
@@ -2151,6 +2221,11 @@ note at the top of this file.*
   floor at 2010. The row above's "1990/2000/2010/2020 rows are structurally
   excluded" is now "2000/2010/2020". The prerequisite is unchanged and the
   work is still deferred.*
+  *Later (2026-12-26): still deferred. The H1 row read as fully resolved
+  until this date and now points here (UR-S12). The restyle's owner-occupied
+  card does not wait for this work: it uses each parcel's first ACS year
+  (UR-Q3). At `e6ebe59`, `_DECENNIAL_CONFIGS` is at `census.py:88` and
+  `HousingChart.tsx:33-37` is unchanged.*
 - **M7, M8, M5 (autocomplete half), L1, L3, L8 (autocomplete half), L10 hygiene, L12
   Dockerfile.** Real, and larger than a one-liner or touching shared surface.
   See the second audit's triage for the design decision each one turns on.
@@ -3067,6 +3142,16 @@ post, Summary-table re-tally.
   burst or per-parcel condition — is now answered in favour of the burst: two
   parcels 70 minutes apart, both fully recovered on re-attempt, nothing
   recurring in a 189-parcel sweep.
+- **UR-S8: does the panel say "No census or property records found for this
+  address." when nothing was asked?** Reproduce it
+  (`DemographicsPanel.tsx:119-121`, both requests disabled and no task status
+  known). Owner's triage, 2026-12-26. The row, and its link to NV-31, are in
+  "UI restyle investigation (2026-12-25)".
+- **UR-S6: does each imagery list call make upstream signing requests, or
+  only reuse cached tokens?** The list signs `cog_url` and
+  `additional_cog_urls` on every call (`api/v1/imagery.py:218-237`), and the
+  frontend reads neither. Owner's triage, 2026-12-26. The row is in "UI
+  restyle investigation (2026-12-25)".
 
 ## Notes for future readers
 
