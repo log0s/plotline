@@ -28,8 +28,9 @@ import {
   useTimelineRequestQuery,
   useTriggerTimelineMutation,
 } from "../hooks/queries";
+import { ApiRequestError } from "../api/client";
 import { useAppStore } from "../store";
-import type { ImagerySnapshot, TriggerTimelineResponse } from "../types";
+import type { ImagerySnapshot } from "../types";
 import {
   isTimelineDelivered,
   isTimelineTerminal,
@@ -54,15 +55,17 @@ export default function ExplorePage() {
     refreshRequestId?: string | null;
   } | null;
   const navTimelineRequestId = nav?.timelineRequestId ?? null;
-  const [triggered, setTriggered] = useState<TriggerTimelineResponse | null>(
-    null,
-  );
+  const trigger = useTriggerTimelineMutation();
+  const { mutate: sendTrigger, reset: forgetTrigger } = trigger;
+  const triggered = trigger.data ?? null;
   const triggeredRequestId = triggered?.timeline_request_id ?? null;
+  // Set by the first refusal and kept through the automatic tries, so the
+  // page says what the API said while it waits to ask again.
+  const triggerRefusal = trigger.failureReason;
   // `?? null`: an API older than the field does not send it.
   const refreshRequestId = triggered
     ? (triggered.refresh_request_id ?? null)
     : (nav?.refreshRequestId ?? null);
-  const [triggerError, setTriggerError] = useState<string | null>(null);
   const [runWasInFlight, setRunWasInFlight] = useState(false);
 
   const queryClient = useQueryClient();
@@ -89,7 +92,6 @@ export default function ExplorePage() {
     : (timelineRequestQuery.data ?? null);
   const runStatus = timelineStatus?.status;
 
-  const triggerTimelineMutation = useTriggerTimelineMutation();
   const timelineActive =
     timelineRequestId != null &&
     !timelineRequestQuery.isError &&
@@ -110,34 +112,25 @@ export default function ExplorePage() {
     triggeredForRef.current = null;
     snapParamApplied.current = false;
     setRunWasInFlight(false);
-    setTriggered(null);
-    setTriggerError(null);
+    forgetTrigger();
     useAppStore.getState().reset();
-  }, [parcelId]);
+  }, [parcelId, forgetTrigger]);
 
-  // Deep-link / backfill recovery: if parcel was reached without a fresh
-  // geocode (no timelineRequestId from nav state), call trigger_timeline
-  // so the backend can run maybe_refetch_for_backfill and dispatch a new
-  // Celery task if any sources are missing (e.g. usgs_topo on older parcels).
-  // The endpoint is idempotent — returns the existing request when nothing
-  // needs refetching.
+  // A page that arrived without a run asks for one: the trigger answers with
+  // the parcel's finished run, or starts one. It waits for the parcel and
+  // for nothing else. It used to wait for the imagery list, so a list that
+  // was refused also meant no run was ever asked for (NV-31).
+  const parcelLoaded = parcelQuery.isSuccess;
   useEffect(() => {
-    if (!parcelId) return;
+    if (!parcelId || !parcelLoaded) return;
     if (triggeredForRef.current === parcelId) return;
     if (timelineRequestId) return;
-    if (imageryQuery.isLoading || !imageryQuery.data) return;
     triggeredForRef.current = parcelId;
-    triggerTimelineMutation.mutate(parcelId, {
-      onSuccess: setTriggered,
-      onError: (err) => setTriggerError(err.message),
-    });
-  }, [
-    parcelId,
-    timelineRequestId,
-    imageryQuery.isLoading,
-    imageryQuery.data,
-    triggerTimelineMutation,
-  ]);
+    sendTrigger(parcelId);
+  }, [parcelId, parcelLoaded, timelineRequestId, sendTrigger]);
+
+  // No run yet and no refusal: the trigger is unsent or unanswered.
+  const awaitingRun = timelineRequestId == null && triggerRefusal == null;
 
   // Census and property records wait for the run the page follows (NV-26).
   // "No run to wait on" used to open this gate, and it was also true whenever
@@ -145,7 +138,8 @@ export default function ExplorePage() {
   // a card click dropped the id. A mid-run answer was then kept as fresh.
   // A refused trigger opens it: there is no run to learn of, so the page
   // shows what is on file.
-  const recordsEnabled = isTimelineDelivered(runStatus) || triggerError != null;
+  const recordsEnabled =
+    isTimelineDelivered(runStatus) || triggerRefusal != null;
 
   const reloadRecords = useCallback(() => {
     for (const key of ["demographics", "propertyEvents"]) {
@@ -183,6 +177,10 @@ export default function ExplorePage() {
   const snapshots = useMemo(() => imageryQuery.data ?? [], [imageryQuery.data]);
 
   const imageryLoading = imageryQuery.isLoading;
+  // "None found" and a count of zero are claims about an answer (NV-31).
+  const imageryLoaded = imageryQuery.isSuccess;
+  // Set by the first failed try and kept through the automatic ones.
+  const imageryProblem = imageryQuery.failureReason;
 
   // Auto-select the most recent NAIP snapshot (or most recent overall)
   // the first time snapshots arrive for this parcel.
@@ -235,19 +233,36 @@ export default function ExplorePage() {
   );
 
   const parcel = parcelQuery.data ?? null;
-  const loadError = parcelQuery.error;
+  const parcelProblem = parcelQuery.failureReason;
 
-  if (loadError) {
+  // Only a 404 is "not found". A failed load says what failed, from its
+  // first failure, and can be tried again once the automatic tries are spent
+  // (NV-31).
+  if (parcelProblem && !parcel) {
+    const notFound =
+      parcelProblem instanceof ApiRequestError && parcelProblem.status === 404;
     return (
       <div className="flex flex-col items-center justify-center min-h-dvh px-4">
-        <h2 className="text-2xl font-bold text-white mb-4">Parcel not found</h2>
-        <p className="text-slate-400 mb-6">{loadError.message}</p>
-        <button
-          onClick={() => void navigate("/")}
-          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-medium transition-colors"
-        >
-          Search a different address
-        </button>
+        <h2 className="text-2xl font-bold text-white mb-4">
+          {notFound ? "Parcel not found" : "Could not load this location"}
+        </h2>
+        <p className="text-slate-400 mb-6">{parcelProblem.message}</p>
+        <div className="flex gap-3">
+          {!notFound && parcelQuery.isError && (
+            <button
+              onClick={() => void parcelQuery.refetch()}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-medium transition-colors"
+            >
+              Try again
+            </button>
+          )}
+          <button
+            onClick={() => void navigate("/")}
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-medium transition-colors"
+          >
+            Search a different address
+          </button>
+        </div>
       </div>
     );
   }
@@ -345,6 +360,7 @@ export default function ExplorePage() {
               timelineStatus={timelineStatus}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
+              imageryLoaded={imageryLoaded}
               recordsEnabled={recordsEnabled}
             />
           </AnimatePresence>
@@ -363,6 +379,7 @@ export default function ExplorePage() {
               timelineStatus={timelineStatus}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
+              imageryLoaded={imageryLoaded}
               recordsEnabled={recordsEnabled}
             />
           </MobileBottomSheet>
@@ -370,25 +387,40 @@ export default function ExplorePage() {
       </div>
 
       <div className="border-t border-navy-700/60">
-        {imageryQuery.isError && (
+        {imageryProblem && (
           <div
             role="alert"
             className="flex items-center gap-2 px-4 py-2 text-xs text-red-400 bg-red-500/5 border-b border-red-500/10"
           >
             <span className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
-            <span>
-              Could not load imagery:{" "}
-              {imageryQuery.error?.message ?? "unknown error"}
-            </span>
+            <span>Could not load imagery: {imageryProblem.message}</span>
+            {imageryQuery.isError && (
+              <button
+                type="button"
+                onClick={() => void imageryQuery.refetch()}
+                className="underline hover:text-red-300"
+              >
+                Try again
+              </button>
+            )}
           </div>
         )}
-        {triggerError && (
+        {triggerRefusal && (
           <div
             role="alert"
             className="flex items-center gap-2 px-4 py-2 text-xs text-red-400 bg-red-500/5 border-b border-red-500/10"
           >
             <span className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
-            <span>Could not start timeline: {triggerError}</span>
+            <span>Could not start timeline: {triggerRefusal.message}</span>
+            {trigger.isError && (
+              <button
+                type="button"
+                onClick={() => sendTrigger(parcel.parcel_id)}
+                className="underline hover:text-red-300"
+              >
+                Try again
+              </button>
+            )}
           </div>
         )}
         <Timeline
@@ -397,6 +429,8 @@ export default function ExplorePage() {
           timelineRequestId={timelineRequestId}
           timelineStatus={timelineStatus}
           imageryLoading={imageryLoading}
+          imageryLoaded={imageryLoaded}
+          awaitingRun={awaitingRun}
           recordsEnabled={recordsEnabled}
           onSnapshotSelect={handleSnapshotSelect}
         />

@@ -20,6 +20,7 @@ import {
   PARCEL,
   RUN,
   RUN_ABOVE,
+  SAYS,
   TOPO,
   imageryList,
   openApp,
@@ -32,7 +33,10 @@ import {
 import { held, json, refusal, type FakeApi } from "../test/fakeApi";
 import { SOURCE_LABELS } from "../constants";
 import type { ImagerySnapshot } from "../types";
+import { demographicsStapleton } from "../test/fixtures/demographics-stapleton";
+import { eventsStapleton } from "../test/fixtures/events-stapleton";
 import { geocodeStapleton } from "../test/fixtures/geocode-stapleton";
+import { parcelStapleton } from "../test/fixtures/parcel-stapleton";
 import { shownTiles } from "../test/maplibreStub";
 
 vi.mock("maplibre-gl", () => import("../test/maplibreStub"));
@@ -80,6 +84,17 @@ const fromSearch = (state: Record<string, string | null>) => ({
   pathname: `/explore/${PARCEL}`,
   state,
 });
+
+/** The one alert that carries `text`. */
+function alertSaying(text: string): HTMLElement {
+  const alerts = screen
+    .queryAllByRole("alert")
+    .filter((alert) => alert.textContent?.includes(text));
+  expect(alerts).toHaveLength(1);
+  return alerts[0];
+}
+const tryAgainIn = (container: HTMLElement) =>
+  within(container).queryByRole("button", { name: "Try again" });
 
 type App = ReturnType<typeof openApp>;
 
@@ -519,5 +534,245 @@ describe("a run in flight above the finished one (RT-1)", () => {
         .filter((r) => r.path.startsWith("/timeline-requests/"))
         .every((r) => r.path === status(RUN)),
     ).toBe(true);
+  });
+});
+
+// STATUS.md NV-31. Four places said "nothing found" of a request that had
+// failed or had not been sent. The wording is the finding, so these assert
+// it. The retries they count are item 8: honor Retry-After, a fixed number
+// of automatic tries, then a control.
+describe("nothing found is said only of an answer (NV-31)", () => {
+  const NO_IMAGERY = /No historical imagery found/;
+  const NO_RECORDS = /No census or property records found/;
+  const link = `/explore/${PARCEL}`;
+  const loadingImagery = () =>
+    screen.queryByRole("status", { name: "Loading imagery" });
+  const loadingRecords = () =>
+    screen.queryByRole("status", {
+      name: "Loading census and property records",
+    });
+
+  async function open() {
+    const app = openApp([link]);
+    await pass(3000);
+    return app;
+  }
+
+  describe("the imagery list", () => {
+    const listAsked = () => api.sent("GET", IMAGERY).length;
+
+    it("shows the API's sentence when it is refused, and still asks for the run", async () => {
+      stubFinishedParcel(api);
+      api.on(
+        "GET",
+        IMAGERY,
+        refusal(503, SAYS.unsigned, { "Retry-After": "30" }),
+      );
+
+      await open();
+
+      expect(alertSaying(SAYS.unsigned)).toBeInTheDocument();
+      expect(api.sent("POST", TRIGGER)).toHaveLength(1);
+      expect(screen.queryByText(NO_IMAGERY)).not.toBeInTheDocument();
+
+      await pass(10 * 60_000);
+      expect(alertSaying(SAYS.unsigned)).toBeInTheDocument();
+      expect(screen.queryByText(NO_IMAGERY)).not.toBeInTheDocument();
+      // The same claim as a count: "0 items" of a list that never answered.
+      expect(screen.queryByText(/^0 items$/)).not.toBeInTheDocument();
+      expect(loadingImagery()).not.toBeInTheDocument();
+    });
+
+    it("asks again after the wait the API names, twice, then leaves it to the visitor", async () => {
+      stubFinishedParcel(api);
+      api.on(
+        "GET",
+        IMAGERY,
+        refusal(503, SAYS.unsigned, { "Retry-After": "30" }),
+      );
+
+      await open();
+      await pass(20_000);
+      expect(listAsked()).toBe(1);
+      expect(tryAgainIn(alertSaying(SAYS.unsigned))).not.toBeInTheDocument();
+
+      await pass(15_000);
+      expect(listAsked()).toBe(2);
+      await pass(30_000);
+      expect(listAsked()).toBe(3);
+      await pass(30 * 60_000);
+      expect(listAsked()).toBe(3);
+
+      api.on("GET", IMAGERY, json(imageryList([LANDSAT, NAIP_NEW])));
+      fireEvent.click(tryAgainIn(alertSaying(SAYS.unsigned))!);
+      await pass(3000);
+
+      expect(listAsked()).toBe(4);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(pressed()).toEqual([named(NAIP_NEW)]);
+    });
+
+    it("says none was found when the run is delivered and the list is empty", async () => {
+      stubFinishedParcel(api, { snapshots: [] });
+
+      await open();
+
+      expect(screen.getByText(NO_IMAGERY)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the trigger", () => {
+    const triggersSent = () => api.sent("POST", TRIGGER).length;
+
+    it("does not say none was found before it has answered", async () => {
+      stubFinishedParcel(api, { snapshots: [] });
+      api.on("POST", TRIGGER, held().reply);
+
+      await open();
+
+      expect(screen.queryByText(NO_IMAGERY)).not.toBeInTheDocument();
+      expect(loadingImagery()).toBeInTheDocument();
+    });
+
+    it("says searches are paused when it is refused, and tries twice on the API's clock", async () => {
+      stubFinishedParcel(api, { snapshots: [] });
+      api.on(
+        "POST",
+        TRIGGER,
+        refusal(503, SAYS.paused, { "Retry-After": "120" }),
+      );
+
+      await open();
+      expect(alertSaying(SAYS.paused)).toBeInTheDocument();
+      expect(screen.queryByText(NO_IMAGERY)).not.toBeInTheDocument();
+      expect(tryAgainIn(alertSaying(SAYS.paused))).not.toBeInTheDocument();
+
+      await pass(100_000);
+      expect(triggersSent()).toBe(1);
+      await pass(30_000);
+      expect(triggersSent()).toBe(2);
+      await pass(120_000);
+      expect(triggersSent()).toBe(3);
+      await pass(30 * 60_000);
+      expect(triggersSent()).toBe(3);
+      expect(screen.queryByText(NO_IMAGERY)).not.toBeInTheDocument();
+
+      api.on(
+        "POST",
+        TRIGGER,
+        json({ timeline_request_id: RUN, refresh_request_id: null }),
+      );
+      fireEvent.click(tryAgainIn(alertSaying(SAYS.paused))!);
+      await pass(3000);
+
+      expect(triggersSent()).toBe(4);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(api.sent("GET", status(RUN)).length).toBeGreaterThan(0);
+    });
+
+    it("offers the try at once when the refusal names no wait", async () => {
+      stubFinishedParcel(api);
+      api.on("POST", TRIGGER, refusal(429, SAYS.rateLimited));
+
+      await open();
+
+      expect(tryAgainIn(alertSaying(SAYS.rateLimited))).toBeInTheDocument();
+      expect(pressed()).toEqual([named(NAIP_NEW)]);
+      await pass(30 * 60_000);
+      expect(triggersSent()).toBe(1);
+    });
+  });
+
+  describe("the parcel", () => {
+    const parcelAsked = () => api.sent("GET", `/parcels/${PARCEL}`).length;
+    const heading = (name: string) => screen.queryByRole("heading", { name });
+
+    it('does not call a failed load "not found", and can be tried again', async () => {
+      stubFinishedParcel(api);
+      api.on(
+        "GET",
+        `/parcels/${PARCEL}`,
+        refusal(500, "Internal Server Error"),
+      );
+
+      await open();
+      expect(heading("Parcel not found")).not.toBeInTheDocument();
+      expect(heading("Could not load this location")).toBeInTheDocument();
+
+      await pass(30 * 60_000);
+      expect(parcelAsked()).toBe(3);
+      expect(heading("Parcel not found")).not.toBeInTheDocument();
+
+      api.on("GET", `/parcels/${PARCEL}`, json(parcelStapleton));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await pass(3000);
+
+      expect(parcelAsked()).toBe(4);
+      expect(pressed()).toEqual([named(NAIP_NEW)]);
+    });
+
+    it('calls a 404 "Parcel not found" and asks once', async () => {
+      api.on("GET", `/parcels/${PARCEL}`, refusal(404, "Parcel not found"));
+      api.on("GET", IMAGERY, refusal(404, "Parcel not found"));
+
+      await open();
+      await pass(60_000);
+
+      expect(heading("Parcel not found")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Try again" }),
+      ).not.toBeInTheDocument();
+      expect(parcelAsked()).toBe(1);
+    });
+  });
+
+  // UR-S8 is this site: these are its reproduction.
+  describe("the census and property panel", () => {
+    const noDemographics = { ...demographicsStapleton, snapshots: [] };
+    const noEvents = { ...eventsStapleton, events: [] };
+
+    it("does not say none were found before it has asked", async () => {
+      stubFinishedParcel(api);
+      api.on("POST", TRIGGER, held().reply);
+
+      await open();
+
+      expect(screen.queryByText(NO_RECORDS)).not.toBeInTheDocument();
+      expect(loadingRecords()).toBeInTheDocument();
+    });
+
+    it("does not say it while the property records are still being asked for", async () => {
+      stubFinishedParcel(api);
+      api.on("GET", DEMOGRAPHICS, json(noDemographics));
+      const events = held();
+      api.on("GET", EVENTS, events.reply);
+
+      await open();
+      expect(screen.queryByText(NO_RECORDS)).not.toBeInTheDocument();
+      expect(loadingRecords()).toBeInTheDocument();
+
+      events.release(json(noEvents));
+      await pass(1000);
+      expect(screen.getByText(NO_RECORDS)).toBeInTheDocument();
+    });
+
+    it("does not say it of a run that failed", async () => {
+      stubFinishedParcel(api, { snapshots: [] });
+      api.on("GET", status(RUN), json(run(RUN, "processing")));
+      await open();
+      api.on(
+        "GET",
+        status(RUN),
+        json(run(RUN, "failed", { error_message: "All sources failed" })),
+      );
+      await pass(5000);
+
+      expect(screen.queryByText(NO_RECORDS)).not.toBeInTheDocument();
+      expect(recordsAsked()).toEqual([0, 0]);
+      expect(
+        screen.getByText(/Couldn\u2019t load census or property records/),
+      ).toBeInTheDocument();
+    });
   });
 });

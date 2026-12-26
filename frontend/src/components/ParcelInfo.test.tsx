@@ -29,6 +29,7 @@ async function renderPanel(timeline: unknown) {
       timelineStatus={timeline as TimelineRequest}
       snapshots={[]}
       imageryLoading={false}
+      imageryLoaded
       recordsEnabled
     />,
   );

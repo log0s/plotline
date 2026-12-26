@@ -87,6 +87,19 @@ export function run(
   };
 }
 
+/** The API's own sentences, as backend/app sends them. */
+export const SAYS = {
+  /** GET /parcels/{id}/imagery, 503: rows exist and none could be signed. */
+  unsigned:
+    "This location has imagery, but it could not be prepared for viewing right now. Please try again shortly.",
+  /** POST /parcels/{id}/timeline, 503: admission is refusing new runs. */
+  paused:
+    "Plotline is busy right now and new address searches are paused. Existing timelines are still available \u2014 please try again in a few minutes.",
+  /** Any rate-limited route, 429. It carries no Retry-After. */
+  rateLimited:
+    "Too many requests \u2014 please slow down and try again shortly.",
+} as const;
+
 /** A second parcel, for tests that leave one page for another. */
 export const OTHER_PARCEL = "e032a469-d6c9-49d6-927e-e26779cea3a6";
 export const OTHER_RUN = "7090d5ad-d252-44ea-8010-3ddfb32592e3";

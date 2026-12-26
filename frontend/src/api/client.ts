@@ -6,10 +6,48 @@ class ApiRequestError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** The wait the API asked for in Retry-After, when it named one. */
+    public readonly retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = "ApiRequestError";
   }
+}
+
+function retryAfterMs(response: Response): number | null {
+  const header = response.headers.get("Retry-After");
+  if (!header) return null;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
+}
+
+// How a request the visitor is waiting on is tried again by itself: this
+// many times, then the page offers a control. Bounded on purpose: nothing
+// here may keep asking for as long as the tab is open.
+const AUTO_RETRIES = 2;
+
+/**
+ * Whether to try a failed request again without being asked.
+ *
+ * A 4xx is an answer and is not asked again. A 429 is tried again only when
+ * it names a wait: without one, any wait chosen here is a guess that spends
+ * the visitor's allowance.
+ */
+function shouldAutoRetry(failureCount: number, error: unknown): boolean {
+  if (failureCount >= AUTO_RETRIES) return false;
+  if (!(error instanceof ApiRequestError)) return true;
+  if (error.status === 429) return error.retryAfterMs != null;
+  return error.status === 0 || error.status >= 500;
+}
+
+/** The API's Retry-After when it sent one, a short backoff when not. */
+function autoRetryDelay(failureCount: number, error: unknown): number {
+  if (error instanceof ApiRequestError && error.retryAfterMs != null) {
+    return error.retryAfterMs;
+  }
+  return 1000 * 2 ** failureCount;
 }
 
 async function extractErrorDetail(response: Response): Promise<string> {
@@ -40,6 +78,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
     throw new ApiRequestError(
       response.status,
       await extractErrorDetail(response),
+      retryAfterMs(response),
     );
   }
   return response.json() as Promise<T>;
@@ -95,4 +134,11 @@ async function apiFetch(url: string, options?: RequestInit): Promise<Response> {
   }
 }
 
-export { ApiRequestError, BASE_URL, apiFetch, handleResponse };
+export {
+  ApiRequestError,
+  BASE_URL,
+  apiFetch,
+  autoRetryDelay,
+  handleResponse,
+  shouldAutoRetry,
+};

@@ -16,6 +16,9 @@ type TaskStatus = TimelineRequestTask["status"];
 interface DemographicsPanelProps {
   parcelId: string;
   enabled: boolean;
+  /** The run the page follows failed, so the records will not be asked for
+   * on this visit. */
+  runFailed?: boolean;
   /** Per-source task status, when the timeline reported one. Undefined means
    * there's no run to wait on — treat it as settled, not pending. */
   censusStatus?: TaskStatus;
@@ -36,6 +39,7 @@ const isPending = (status?: TaskStatus) =>
 export function DemographicsPanel({
   parcelId,
   enabled,
+  runFailed,
   censusStatus,
   propertyStatus,
   propertyCoverage,
@@ -51,11 +55,28 @@ export function DemographicsPanel({
   } = useDemographicsQuery(parcelId, enabled);
   const {
     data: propertyEvents,
+    isSuccess: eventsLoaded,
     isError: eventsFailed,
     error: eventsError,
   } = usePropertyEventsQuery(parcelId, enabled);
 
-  if (demographicsLoading) {
+  const hasDemo = demographics && demographics.snapshots.length > 0;
+  const hasPropertyData = propertyEvents && propertyEvents.events.length > 0;
+  const showUnsupported = propertyEvents && !propertyEvents.supported;
+  const nothingToShow = !hasDemo && !hasPropertyData && !showUnsupported;
+
+  const stillProcessing = isPending(censusStatus) || isPending(propertyStatus);
+  const sourcesFailed =
+    runFailed || censusStatus === "failed" || propertyStatus === "failed";
+  // Not asked, and nothing known that says it will not be: the page is still
+  // finding out which run to wait for.
+  const notAskedYet = !enabled && !stillProcessing && !sourcesFailed;
+  // Asked, and one answer is still out. "No records found" is a claim about
+  // both answers (NV-31).
+  const answerPending =
+    enabled && nothingToShow && !eventsLoaded && !eventsFailed;
+
+  if (demographicsLoading || notAskedYet || answerPending) {
     return (
       <div
         role="status"
@@ -69,10 +90,6 @@ export function DemographicsPanel({
     );
   }
 
-  const hasDemo = demographics && demographics.snapshots.length > 0;
-  const hasPropertyData = propertyEvents && propertyEvents.events.length > 0;
-  const showUnsupported = propertyEvents && !propertyEvents.supported;
-
   if (demoFailed && eventsFailed) {
     return (
       <div className="flex items-center gap-2 px-4 py-3 text-xs text-red-400">
@@ -82,18 +99,8 @@ export function DemographicsPanel({
     );
   }
 
-  if (
-    !hasDemo &&
-    !hasPropertyData &&
-    !showUnsupported &&
-    !demoFailed &&
-    !eventsFailed
-  ) {
+  if (nothingToShow && !demoFailed && !eventsFailed) {
     const notCovered = propertyCoverage === "not_covered";
-    const stillProcessing =
-      isPending(censusStatus) || isPending(propertyStatus);
-    const sourcesFailed =
-      censusStatus === "failed" || propertyStatus === "failed";
 
     return (
       <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -107,11 +114,11 @@ export function DemographicsPanel({
           ) : sourcesFailed ? (
             <>
               Couldn&rsquo;t load{" "}
-              {censusStatus === "failed" && propertyStatus === "failed"
-                ? "census or property records"
-                : censusStatus === "failed"
-                  ? "census records"
-                  : "property records"}
+              {censusStatus === "failed" && propertyStatus !== "failed"
+                ? "census records"
+                : propertyStatus === "failed" && censusStatus !== "failed"
+                  ? "property records"
+                  : "census or property records"}
               .
               <br />
               We&rsquo;ll retry on your next visit.

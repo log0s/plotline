@@ -82,6 +82,8 @@ interface ParcelInfoProps {
   timelineStatus: TimelineRequest | null;
   snapshots: ImagerySnapshot[];
   imageryLoading: boolean;
+  /** The list was asked for and answered: a count is a claim about it. */
+  imageryLoaded: boolean;
   /** Whether census and property records may be asked for yet. The page
    * decides: it knows whether the run it follows has been delivered. */
   recordsEnabled: boolean;
@@ -111,6 +113,7 @@ export function ParcelInfo({
   timelineStatus,
   snapshots,
   imageryLoading,
+  imageryLoaded,
   recordsEnabled,
 }: ParcelInfoProps) {
   const navigate = useNavigate();
@@ -275,9 +278,11 @@ export function ParcelInfo({
             )
           ) : (
             <>
-              <p className="text-sm text-white">
-                {snapshots.length} item{snapshots.length !== 1 ? "s" : ""}
-              </p>
+              {imageryLoaded && (
+                <p className="text-sm text-white">
+                  {snapshots.length} item{snapshots.length !== 1 ? "s" : ""}
+                </p>
+              )}
               {unavailableSources.length > 0 && (
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {unavailableSources.map((t) => (
@@ -294,6 +299,7 @@ export function ParcelInfo({
           <DemographicsPanel
             parcelId={parcel.parcel_id}
             enabled={recordsEnabled}
+            runFailed={timelineStatus?.status === "failed"}
             censusStatus={taskStatus("census")}
             propertyStatus={propertyTask?.status}
             propertyCoverage={propertyTask?.coverage ?? null}

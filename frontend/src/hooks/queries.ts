@@ -10,6 +10,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NavigateFunction } from "react-router-dom";
+import { autoRetryDelay, shouldAutoRetry } from "../api/client";
 import { getDemographics } from "../api/demographics";
 import { getPropertyEvents } from "../api/events";
 import { geocodeAddress, getParcel } from "../api/geocode";
@@ -73,6 +74,8 @@ export function useParcelQuery(parcelId: string | undefined) {
       const data = await getParcel(parcelId as string, signal);
       return parcelResponseToGeocodeShape(data);
     },
+    retry: shouldAutoRetry,
+    retryDelay: autoRetryDelay,
   });
 }
 
@@ -89,7 +92,8 @@ export function useImageryQuery(
     },
     refetchInterval: (query) =>
       query.state.status === "error" ? false : timelineActive ? 3000 : false,
-    retry: 3,
+    retry: shouldAutoRetry,
+    retryDelay: autoRetryDelay,
   });
 }
 
@@ -188,5 +192,7 @@ export function useGeocodeMutation() {
 export function useTriggerTimelineMutation() {
   return useMutation<TriggerTimelineResponse, Error, string>({
     mutationFn: (parcelId) => triggerTimeline(parcelId),
+    retry: shouldAutoRetry,
+    retryDelay: autoRetryDelay,
   });
 }

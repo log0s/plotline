@@ -18,6 +18,7 @@ import {
 } from "../constants";
 import { usePropertyEventsQuery } from "../hooks/queries";
 import { useAppStore } from "../store";
+import { isTimelineDelivered } from "../utils/timelineStatus";
 import type {
   ImagerySnapshot,
   ImagerySource,
@@ -106,6 +107,11 @@ interface TimelineProps {
   timelineRequestId: string | null;
   timelineStatus: TimelineRequest | null;
   imageryLoading: boolean;
+  /** The list was asked for and answered. "None found" and a count are
+   * claims about that answer, and are made of nothing else (NV-31). */
+  imageryLoaded: boolean;
+  /** The page has no run to follow yet and has not been refused one. */
+  awaitingRun: boolean;
   /** Whether property events may be asked for yet. The page decides: it
    * knows whether the run it follows has been delivered. */
   recordsEnabled: boolean;
@@ -118,6 +124,8 @@ export function Timeline({
   timelineRequestId,
   timelineStatus,
   imageryLoading,
+  imageryLoaded,
+  awaitingRun,
   recordsEnabled,
   onSnapshotSelect,
 }: TimelineProps) {
@@ -332,12 +340,18 @@ export function Timeline({
     imageryLoading ||
     timelineStatus?.status === "queued" ||
     timelineStatus?.status === "processing" ||
-    (timelineRequestId != null &&
-      timelineStatus == null &&
+    ((awaitingRun || (timelineRequestId != null && timelineStatus == null)) &&
       snapshots.length === 0);
 
   const isFailed = timelineStatus?.status === "failed";
-  const isEmpty = !isProcessing && !isFailed && snapshots.length === 0;
+  // "No historical imagery found" says a search ran and the list answered
+  // with nothing. It used to be said of everything that was neither
+  // processing nor failed: a list that was refused, a run that was never
+  // started (NV-31).
+  const isEmpty =
+    imageryLoaded &&
+    isTimelineDelivered(timelineStatus?.status) &&
+    snapshots.length === 0;
 
   const hasEvents = (propertyEvents?.events?.length ?? 0) > 0;
 
@@ -394,7 +408,9 @@ export function Timeline({
               ? timelineStatus?.tasks?.length
                 ? progressLabel(timelineStatus.tasks)
                 : "Searching for historical imagery\u2026"
-              : `${items.length} item${items.length !== 1 ? "s" : ""}`}
+              : imageryLoaded
+                ? `${items.length} item${items.length !== 1 ? "s" : ""}`
+                : ""}
           </span>
         </div>
 
