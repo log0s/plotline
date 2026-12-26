@@ -54,17 +54,37 @@ export default function ExplorePage() {
     null,
   );
   const [triggerError, setTriggerError] = useState<string | null>(null);
-  const timelineRequestId = navTimelineRequestId ?? triggeredRequestId;
+  const [runWasInFlight, setRunWasInFlight] = useState(false);
 
   const queryClient = useQueryClient();
   const parcelQuery = useParcelQuery(parcelId);
-  const timelineRequestQuery = useTimelineRequestQuery(timelineRequestId);
-  const runStatus = timelineRequestQuery.data?.status;
+  const timelineRequestQuery = useTimelineRequestQuery(
+    triggeredRequestId ?? navTimelineRequestId,
+  );
+
+  // History state survives a reload, so a page can arrive holding the id of
+  // a run that has already failed. The search and the trigger never answer
+  // with a failed run, so one that is failed the first time this page sees
+  // it is that old id. The page drops it and asks for a run of its own,
+  // which is what makes "Refresh the page to try again" true (NV-28). A run
+  // that fails while the page watches is kept: that is the failure to show.
+  const arrivedOnFailedRun =
+    triggeredRequestId == null &&
+    timelineRequestQuery.data?.status === "failed" &&
+    !runWasInFlight;
+  const timelineRequestId = arrivedOnFailedRun
+    ? null
+    : (triggeredRequestId ?? navTimelineRequestId);
+  const timelineStatus = arrivedOnFailedRun
+    ? null
+    : (timelineRequestQuery.data ?? null);
+  const runStatus = timelineStatus?.status;
+
   const triggerTimelineMutation = useTriggerTimelineMutation();
   const timelineActive =
     timelineRequestId != null &&
     !timelineRequestQuery.isError &&
-    !isTimelineTerminal(timelineRequestQuery.data?.status);
+    !isTimelineTerminal(runStatus);
   const imageryQuery = useImageryQuery(parcelId, timelineActive);
 
   // A parcel change clears what the last parcel left behind. This effect is
@@ -76,12 +96,11 @@ export default function ExplorePage() {
   const triggeredForRef = useRef<string | null>(null);
   const autoSelectedForRef = useRef<string | null>(null);
   const snapParamApplied = useRef(false);
-  const sawRunInFlight = useRef(false);
   useEffect(() => {
     autoSelectedForRef.current = null;
     triggeredForRef.current = null;
     snapParamApplied.current = false;
-    sawRunInFlight.current = false;
+    setRunWasInFlight(false);
     setTriggeredRequestId(null);
     setTriggerError(null);
     useAppStore.getState().reset();
@@ -127,16 +146,13 @@ export default function ExplorePage() {
 
   useEffect(() => {
     if (runStatus === "queued" || runStatus === "processing") {
-      sawRunInFlight.current = true;
+      setRunWasInFlight(true);
       return;
     }
     if (!isTimelineDelivered(runStatus)) return;
     // Records held from before a run this page watched finish are from
     // before it (NV-26).
-    if (sawRunInFlight.current) {
-      sawRunInFlight.current = false;
-      reloadRecords();
-    }
+    if (runWasInFlight) reloadRecords();
     const t = setTimeout(() => void imageryQuery.refetch(), 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when status transitions, not on every refetch identity change
@@ -304,7 +320,7 @@ export default function ExplorePage() {
               key={parcel.parcel_id}
               parcel={parcel}
               timelineRequestId={timelineRequestId}
-              timelineStatus={timelineRequestQuery.data ?? null}
+              timelineStatus={timelineStatus}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
               recordsEnabled={recordsEnabled}
@@ -322,7 +338,7 @@ export default function ExplorePage() {
               key={parcel.parcel_id}
               parcel={parcel}
               timelineRequestId={timelineRequestId}
-              timelineStatus={timelineRequestQuery.data ?? null}
+              timelineStatus={timelineStatus}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
               recordsEnabled={recordsEnabled}
@@ -357,7 +373,7 @@ export default function ExplorePage() {
           parcelId={parcel.parcel_id}
           snapshots={snapshots}
           timelineRequestId={timelineRequestId}
-          timelineStatus={timelineRequestQuery.data ?? null}
+          timelineStatus={timelineStatus}
           imageryLoading={imageryLoading}
           recordsEnabled={recordsEnabled}
           onSnapshotSelect={handleSnapshotSelect}

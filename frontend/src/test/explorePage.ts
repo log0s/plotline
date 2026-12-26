@@ -37,6 +37,8 @@ MotionGlobalConfig.skipAnimations = true;
 export const PARCEL = parcelStapleton.id;
 /** The parcel's finished full run: the id the search and the trigger name. */
 export const RUN = triggerStapleton.timeline_request_id;
+/** A run started after that one failed. Not a captured id. */
+export const NEW_RUN = "5d7c1a52-3c44-4f0e-8a51-7b6e0c9d2e11";
 /** A run in flight above it. Not a captured id: no capture had one. */
 export const RUN_ABOVE = "0b2f6f4e-6f0b-4e6c-9d0c-5a1c2d3e4f50";
 

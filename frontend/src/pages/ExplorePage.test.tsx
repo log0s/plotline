@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LANDSAT,
   NAIP_NEW,
+  NEW_RUN,
   OTHER_PARCEL,
   OTHER_ROWS,
   OTHER_RUN,
@@ -270,5 +271,64 @@ describe("census and property records wait for the run (NV-26)", () => {
     api.on("GET", status(RUN), json(run(RUN, "complete")));
     await pass(5000);
     expect(recordsAsked()).toEqual([2, 2]);
+  });
+});
+
+// STATUS.md NV-28. The failed run's id rides in history state, which a reload
+// keeps. The reloaded page followed the same failed run and asked for no new
+// one, so "Refresh the page to try again" was not true.
+describe("a first run that failed (NV-28)", () => {
+  const failed = run(RUN, "failed", {
+    error_message: "All sources failed: naip, landsat",
+  });
+
+  function stubFailedParcel() {
+    stubFinishedParcel(api, { snapshots: [] });
+    api.on("GET", status(RUN), json(failed));
+    api.on(
+      "POST",
+      TRIGGER,
+      json({ timeline_request_id: NEW_RUN, refresh_request_id: null }),
+    );
+    api.on("GET", status(NEW_RUN), json(run(NEW_RUN, "processing")));
+  }
+
+  it("asks for a new run when the page is loaded on it", async () => {
+    stubFailedParcel();
+
+    openApp([fromSearch({ timelineRequestId: RUN })]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(5000);
+
+    expect(api.sent("POST", TRIGGER)).toHaveLength(1);
+    expect(api.sent("GET", status(NEW_RUN)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Loading imagery" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says to refresh when it fails while the page watches, and a refresh asks again", async () => {
+    stubFailedParcel();
+    api.on("GET", status(RUN), json(run(RUN, "processing")));
+
+    const app = openApp([fromSearch({ timelineRequestId: RUN })]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(3000);
+    api.on("GET", status(RUN), json(failed));
+    await pass(5000);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Refresh the page to try again.",
+    );
+    expect(api.sent("POST", TRIGGER)).toHaveLength(0);
+
+    // A reload: the same history entry, nothing else kept.
+    app.unmount();
+    openApp([fromSearch({ timelineRequestId: RUN })]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(5000);
+
+    expect(api.sent("POST", TRIGGER)).toHaveLength(1);
   });
 });
