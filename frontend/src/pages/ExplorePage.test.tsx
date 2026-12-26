@@ -776,3 +776,68 @@ describe("nothing found is said only of an answer (NV-31)", () => {
     });
   });
 });
+
+// STATUS.md NV-10. The list leaves out rows it cannot sign and says how many
+// in `withheld`. The page read only the rows. The sentence is the finding.
+describe("images the list could not sign (NV-10)", () => {
+  const WITHHELD = /could not be loaded right now/;
+  const listAsked = () => api.sent("GET", IMAGERY).length;
+  /** The one status that carries `text`. */
+  function statusSaying(text: string): HTMLElement {
+    const notices = screen
+      .queryAllByRole("status")
+      .filter((notice) => notice.textContent?.includes(text));
+    expect(notices).toHaveLength(1);
+    return notices[0];
+  }
+
+  async function openWithheld(withheld: number) {
+    stubFinishedParcel(api);
+    api.on("GET", IMAGERY, json(imageryList([TOPO, LANDSAT], withheld)));
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(3000);
+  }
+
+  it("says how many, beside the rows it does have", async () => {
+    await openWithheld(3);
+
+    expect(
+      statusSaying("3 images could not be loaded right now."),
+    ).toBeInTheDocument();
+    expect(pressed()).toEqual([named(LANDSAT)]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says it of one", async () => {
+    await openWithheld(1);
+
+    expect(
+      statusSaying("1 image could not be loaded right now."),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing when none was left out", async () => {
+    await openWithheld(0);
+
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
+  });
+
+  it("does not ask again by itself, and asks once when told to", async () => {
+    await openWithheld(2);
+    const settled = listAsked();
+
+    await pass(30 * 60_000);
+    expect(listAsked()).toBe(settled);
+
+    api.on("GET", IMAGERY, json(imageryList([TOPO, LANDSAT, NAIP_NEW], 0)));
+    fireEvent.click(
+      tryAgainIn(statusSaying("2 images could not be loaded right now."))!,
+    );
+    await pass(3000);
+
+    expect(listAsked()).toBe(settled + 1);
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
+    expect(card(NAIP_NEW)).toBeInTheDocument();
+  });
+});

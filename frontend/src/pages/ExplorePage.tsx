@@ -174,7 +174,12 @@ export default function ExplorePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the run above changes state, not when a refetch changes the query's identity
   }, [refreshRequestId, runAboveStatus]);
 
-  const snapshots = useMemo(() => imageryQuery.data ?? [], [imageryQuery.data]);
+  const snapshots = useMemo(
+    () => imageryQuery.data?.snapshots ?? [],
+    [imageryQuery.data],
+  );
+  // Rows the list left out because it could not sign them just now (NV-10).
+  const withheld = imageryQuery.data?.withheld ?? 0;
 
   const imageryLoading = imageryQuery.isLoading;
   // "None found" and a count of zero are claims about an answer (NV-31).
@@ -403,6 +408,27 @@ export default function ExplorePage() {
                 Try again
               </button>
             )}
+          </div>
+        )}
+        {withheld > 0 && (
+          // A notice, and no poll: the list is asked again when the visitor
+          // says so, and at the moments it is asked again anyway.
+          <div
+            role="status"
+            className="flex items-center gap-2 px-4 py-2 text-xs text-slate-400 border-b border-navy-800/60"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400/60 shrink-0" />
+            <span>
+              {withheld} image{withheld !== 1 ? "s" : ""} could not be loaded
+              right now.
+            </span>
+            <button
+              type="button"
+              onClick={() => void imageryQuery.refetch()}
+              className="underline hover:text-white"
+            >
+              Try again
+            </button>
           </div>
         )}
         {triggerRefusal && (

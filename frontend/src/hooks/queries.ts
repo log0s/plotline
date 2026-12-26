@@ -4,7 +4,8 @@
  * Keys:
  *   ["parcel", parcelId]          → GeocodeResponse-shaped parcel metadata
  *   ["timelineRequest", requestId] → TimelineRequest (polled while in progress)
- *   ["imagery", parcelId]         → ImagerySnapshot[]
+ *   ["imagery", parcelId]         → ImageryListResponse (rows, and how many
+ *                                   were left out)
  *   ["demographics", parcelId]    → DemographicsResponse
  *   ["propertyEvents", parcelId]  → PropertyEventsResponse
  */
@@ -22,7 +23,7 @@ import {
 import type {
   DemographicsResponse,
   GeocodeResponse,
-  ImagerySnapshot,
+  ImageryListResponse,
   PropertyEventsResponse,
   TimelineRequest,
   TriggerTimelineResponse,
@@ -83,13 +84,10 @@ export function useImageryQuery(
   parcelId: string | undefined,
   timelineActive = false,
 ) {
-  return useQuery<ImagerySnapshot[]>({
+  return useQuery<ImageryListResponse>({
     queryKey: ["imagery", parcelId],
     enabled: !!parcelId,
-    queryFn: async ({ signal }) => {
-      const data = await getImagery(parcelId as string, { signal });
-      return data.snapshots;
-    },
+    queryFn: ({ signal }) => getImagery(parcelId as string, { signal }),
     refetchInterval: (query) =>
       query.state.status === "error" ? false : timelineActive ? 3000 : false,
     retry: shouldAutoRetry,
