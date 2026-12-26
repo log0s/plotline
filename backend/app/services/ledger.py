@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import Uuid, bindparam, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
@@ -88,12 +88,21 @@ WITH ranked AS (
     FROM timeline_task_years y
     JOIN timeline_request_tasks t ON t.id = y.task_id
     JOIN timeline_requests r      ON r.id = t.timeline_request_id
+    {parcel_filter}
 )
 SELECT parcel_id, source, group_key, outcome, reason, detail, run_at, recorded_sha, attempts
 FROM ranked
 WHERE rn = 1
 ORDER BY parcel_id, source, group_key
 """
+
+# Every window above is partitioned by parcel, so reading one parcel's rows
+# ranks them exactly as reading the fleet's does. The page trigger asks about
+# one parcel on every visit (NV-14).
+_LATEST_FLEET = sa_text(_LATEST_SQL.format(parcel_filter=""))
+_LATEST_FOR_PARCEL = sa_text(
+    _LATEST_SQL.format(parcel_filter="WHERE r.parcel_id = :parcel_id")
+).bindparams(bindparam("parcel_id", type_=Uuid()))
 
 
 @dataclass(frozen=True)
@@ -129,23 +138,22 @@ def latest_outcomes(
     ``sources`` filters on the *ledger* source (``census_decennial``), not on
     the task source (``census``); use ``task_source_for`` to bridge.
 
-    Filtering happens in Python rather than in the window query on purpose:
-    the window has to see every run of a triple to rank them, so narrowing it
-    inside the CTE would change which row wins, not just which rows are
-    returned.
+    ``parcel_id`` narrows the query itself. ``sources`` is applied to the
+    rows that come back: it is the operator's filter, on a list already cut
+    to one row per group.
     """
-    rows = db.execute(sa_text(_LATEST_SQL)).mappings().all()
+    if parcel_id is None:
+        rows = db.execute(_LATEST_FLEET).mappings().all()
+    else:
+        rows = db.execute(_LATEST_FOR_PARCEL, {"parcel_id": parcel_id}).mappings().all()
     result: list[LedgerGroup] = []
     for raw in rows:
         source = str(raw["source"])
         if sources is not None and source not in sources:
             continue
-        row_parcel = uuid.UUID(str(raw["parcel_id"]))
-        if parcel_id is not None and row_parcel != parcel_id:
-            continue
         result.append(
             LedgerGroup(
-                parcel_id=row_parcel,
+                parcel_id=uuid.UUID(str(raw["parcel_id"])),
                 source=source,
                 group_key=str(raw["group_key"]),
                 outcome=str(raw["outcome"]),

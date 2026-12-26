@@ -150,6 +150,45 @@ def test_a_source_a_scoped_run_did_not_touch_keeps_its_old_answer(
     assert by_key[("naip", "2019")].outcome == "failed"
 
 
+def test_one_parcel_is_asked_for_in_the_query_and_ranks_as_the_fleet_does(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-14: every page trigger read the whole fleet's ledger to keep one
+    parcel's rows. The windows are partitioned by parcel, so the narrowed
+    query must return exactly what the fleet query returns for that parcel.
+
+    Delete-the-fix: filter in Python again and no statement names the parcel.
+    """
+    from sqlalchemy import event
+
+    mine, other = _parcel(committing_db), _parcel(committing_db)
+    for parcel_id in (mine, other):
+        first = _run(committing_db, parcel_id, sources=("landsat",), age_hours=48)
+        second = _run(committing_db, parcel_id, sources=("landsat",), age_hours=1)
+        _record(committing_db, first["landsat"], "landsat", "1993", "ok")
+        _record(committing_db, second["landsat"], "landsat", "1993", "failed", "read_timeout")
+        _record(committing_db, first["landsat"], "landsat", "1994", "failed", "read_timeout")
+
+    statements: list[str] = []
+
+    def _capture(_conn: object, _cursor: object, statement: str, *_rest: object) -> None:
+        statements.append(statement)
+
+    with committing_db() as db:
+        fleet = ledger_service.latest_outcomes(db)
+        engine = db.get_bind()
+        event.listen(engine, "before_cursor_execute", _capture)
+        try:
+            narrowed = ledger_service.latest_outcomes(db, parcel_id=mine)
+        finally:
+            event.remove(engine, "before_cursor_execute", _capture)
+
+    assert narrowed == [g for g in fleet if g.parcel_id == mine]
+    assert len(narrowed) == 2
+    assert len(fleet) == 4
+    assert any("r.parcel_id = " in statement for statement in statements)
+
+
 def test_sources_filter_is_on_the_ledger_source(committing_db: sessionmaker[Session]) -> None:
     """One census task writes two ledger sources; selection tells them apart."""
     parcel_id = _parcel(committing_db)
