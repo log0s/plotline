@@ -20,11 +20,12 @@ import {
   TOPO,
   openApp,
   pass,
+  run,
   setUpPage,
   stubFinishedParcel,
   tearDownPage,
 } from "../test/explorePage";
-import type { FakeApi } from "../test/fakeApi";
+import { held, json, refusal, type FakeApi } from "../test/fakeApi";
 import { SOURCE_LABELS } from "../constants";
 import type { ImagerySnapshot } from "../types";
 import { shownTiles } from "../test/maplibreStub";
@@ -58,6 +59,21 @@ const pressed = () =>
     .map((button) => button.getAttribute("aria-label"));
 const tilesOf = (row: { id: string; scene_key: string | null }) =>
   `/api/v1/imagery/${row.id}/tiles/{z}/{x}/{y}?scene=${row.scene_key}`;
+
+const TRIGGER = `/parcels/${PARCEL}/timeline`;
+const DEMOGRAPHICS = `/parcels/${PARCEL}/demographics`;
+const EVENTS = `/parcels/${PARCEL}/events`;
+const status = (id: string) => `/timeline-requests/${id}`;
+/** How many times the page has asked for the census and property records. */
+const recordsAsked = () => [
+  api.sent("GET", DEMOGRAPHICS).length,
+  api.sent("GET", EVENTS).length,
+];
+/** The page as the search leaves it: the run's id rides in history state. */
+const fromSearch = (state: Record<string, string | null>) => ({
+  pathname: `/explore/${PARCEL}`,
+  state,
+});
 
 type App = ReturnType<typeof openApp>;
 
@@ -161,5 +177,98 @@ describe("leaving a parcel in compare mode (NV-27)", () => {
     expect(control("Compare")).toHaveAttribute("aria-pressed", "false");
     expect(pressed()).toEqual([named(NAIP_NEW)]);
     expect(shownTiles()).toEqual([[tilesOf(OTHER_ROWS[2])]]);
+  });
+});
+
+// STATUS.md NV-26. The records were gated on "the run is delivered, or there
+// is no run to wait on", and "no run" was also true whenever the page simply
+// did not know the run yet. A mid-run answer was then kept for five minutes.
+describe("census and property records wait for the run (NV-26)", () => {
+  it("asks for neither before the trigger has answered", async () => {
+    stubFinishedParcel(api);
+    const trigger = held();
+    api.on("POST", TRIGGER, trigger.reply);
+
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(1000);
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+    expect(recordsAsked()).toEqual([0, 0]);
+
+    trigger.release(
+      json({ timeline_request_id: RUN, refresh_request_id: null }),
+    );
+    await pass(1000);
+    expect(recordsAsked()).toEqual([1, 1]);
+  });
+
+  it("asks for neither while the run it follows is in flight", async () => {
+    stubFinishedParcel(api);
+    api.on("GET", status(RUN), json(run(RUN, "processing")));
+
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(5000);
+    expect(recordsAsked()).toEqual([0, 0]);
+
+    api.on("GET", status(RUN), json(run(RUN, "complete")));
+    await pass(5000);
+    expect(recordsAsked()).toEqual([1, 1]);
+  });
+
+  // M3: "partial" is terminal and serving, a timeline with a gap in it.
+  it("asks for both when the run is partial", async () => {
+    stubFinishedParcel(api);
+    api.on("GET", status(RUN), json(run(RUN, "partial")));
+
+    openApp([`/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(1000);
+
+    expect(recordsAsked()).toEqual([1, 1]);
+  });
+
+  // The other way the id was lost: selecting a card rewrites the URL, and
+  // the rewrite dropped the history state that carried the id.
+  it("keeps the run's id when a card is selected", async () => {
+    stubFinishedParcel(api);
+    api.on("GET", status(RUN), json(run(RUN, "processing")));
+
+    openApp([fromSearch({ timelineRequestId: RUN })]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(1000);
+    fireEvent.click(card(LANDSAT));
+    await pass(5000);
+
+    expect(pressed()).toEqual([named(LANDSAT)]);
+    expect(api.sent("POST", TRIGGER)).toHaveLength(0);
+    expect(recordsAsked()).toEqual([0, 0]);
+  });
+
+  // Records the page already holds from before the run are asked for again.
+  // The way to hold them: the trigger was refused, so the page showed what
+  // was on file, and a later visit in the same session followed a run.
+  it("asks again when the run is delivered, for records it already held", async () => {
+    stubFinishedParcel(api);
+    api.on("POST", TRIGGER, refusal(503, "Paused.", { "Retry-After": "120" }));
+    const app = openApp(["/", `/explore/${PARCEL}`]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(1000);
+    expect(recordsAsked()).toEqual([1, 1]);
+
+    await go(app, -1);
+    api.on(
+      "POST",
+      TRIGGER,
+      json({ timeline_request_id: RUN, refresh_request_id: null }),
+    );
+    api.on("GET", status(RUN), json(run(RUN, "processing")));
+    await go(app, 1);
+    await pass(5000);
+    expect(recordsAsked()).toEqual([1, 1]);
+
+    api.on("GET", status(RUN), json(run(RUN, "complete")));
+    await pass(5000);
+    expect(recordsAsked()).toEqual([2, 2]);
   });
 });

@@ -6,6 +6,7 @@
  * imagery triggers a fresh timeline job.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useMotionValue } from "framer-motion";
 import {
   useLocation,
@@ -55,8 +56,10 @@ export default function ExplorePage() {
   const [triggerError, setTriggerError] = useState<string | null>(null);
   const timelineRequestId = navTimelineRequestId ?? triggeredRequestId;
 
+  const queryClient = useQueryClient();
   const parcelQuery = useParcelQuery(parcelId);
   const timelineRequestQuery = useTimelineRequestQuery(timelineRequestId);
+  const runStatus = timelineRequestQuery.data?.status;
   const triggerTimelineMutation = useTriggerTimelineMutation();
   const timelineActive =
     timelineRequestId != null &&
@@ -73,10 +76,12 @@ export default function ExplorePage() {
   const triggeredForRef = useRef<string | null>(null);
   const autoSelectedForRef = useRef<string | null>(null);
   const snapParamApplied = useRef(false);
+  const sawRunInFlight = useRef(false);
   useEffect(() => {
     autoSelectedForRef.current = null;
     triggeredForRef.current = null;
     snapParamApplied.current = false;
+    sawRunInFlight.current = false;
     setTriggeredRequestId(null);
     setTriggerError(null);
     useAppStore.getState().reset();
@@ -106,12 +111,36 @@ export default function ExplorePage() {
     triggerTimelineMutation,
   ]);
 
+  // Census and property records wait for the run the page follows (NV-26).
+  // "No run to wait on" used to open this gate, and it was also true whenever
+  // the page did not know the run yet: before the trigger answered, or after
+  // a card click dropped the id. A mid-run answer was then kept as fresh.
+  // A refused trigger opens it: there is no run to learn of, so the page
+  // shows what is on file.
+  const recordsEnabled = isTimelineDelivered(runStatus) || triggerError != null;
+
+  const reloadRecords = useCallback(() => {
+    for (const key of ["demographics", "propertyEvents"]) {
+      void queryClient.invalidateQueries({ queryKey: [key, parcelId] });
+    }
+  }, [queryClient, parcelId]);
+
   useEffect(() => {
-    if (!isTimelineDelivered(timelineRequestQuery.data?.status)) return;
+    if (runStatus === "queued" || runStatus === "processing") {
+      sawRunInFlight.current = true;
+      return;
+    }
+    if (!isTimelineDelivered(runStatus)) return;
+    // Records held from before a run this page watched finish are from
+    // before it (NV-26).
+    if (sawRunInFlight.current) {
+      sawRunInFlight.current = false;
+      reloadRecords();
+    }
     const t = setTimeout(() => void imageryQuery.refetch(), 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when status transitions, not on every refetch identity change
-  }, [timelineRequestQuery.data?.status]);
+  }, [runStatus]);
 
   const snapshots = useMemo(() => imageryQuery.data ?? [], [imageryQuery.data]);
 
@@ -158,10 +187,13 @@ export default function ExplorePage() {
           else next.delete("snap");
           return next;
         },
-        { replace: true },
+        // The run's id rides in history state. A navigation that names no
+        // state clears it, and the page then forgot the run it was following
+        // (NV-26).
+        { replace: true, state: location.state as unknown },
       );
     },
-    [setSelectedSnapshot, setSearchParams],
+    [setSelectedSnapshot, setSearchParams, location.state],
   );
 
   const parcel = parcelQuery.data ?? null;
@@ -275,6 +307,7 @@ export default function ExplorePage() {
               timelineStatus={timelineRequestQuery.data ?? null}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
+              recordsEnabled={recordsEnabled}
             />
           </AnimatePresence>
         )}
@@ -292,6 +325,7 @@ export default function ExplorePage() {
               timelineStatus={timelineRequestQuery.data ?? null}
               snapshots={snapshots}
               imageryLoading={imageryLoading}
+              recordsEnabled={recordsEnabled}
             />
           </MobileBottomSheet>
         )}
@@ -325,6 +359,7 @@ export default function ExplorePage() {
           timelineRequestId={timelineRequestId}
           timelineStatus={timelineRequestQuery.data ?? null}
           imageryLoading={imageryLoading}
+          recordsEnabled={recordsEnabled}
           onSnapshotSelect={handleSnapshotSelect}
         />
       </div>

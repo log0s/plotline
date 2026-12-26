@@ -25,7 +25,6 @@ import type {
   PropertyEventType,
   TimelineRequest,
 } from "../types";
-import { isTimelineDelivered } from "../utils/timelineStatus";
 
 // ── Source badge colours ───────────────────────────────────────────────────────
 
@@ -107,6 +106,9 @@ interface TimelineProps {
   timelineRequestId: string | null;
   timelineStatus: TimelineRequest | null;
   imageryLoading: boolean;
+  /** Whether property events may be asked for yet. The page decides: it
+   * knows whether the run it follows has been delivered. */
+  recordsEnabled: boolean;
   onSnapshotSelect: (snap: ImagerySnapshot | null) => void;
 }
 
@@ -116,6 +118,7 @@ export function Timeline({
   timelineRequestId,
   timelineStatus,
   imageryLoading,
+  recordsEnabled,
   onSnapshotSelect,
 }: TimelineProps) {
   const {
@@ -128,12 +131,9 @@ export function Timeline({
     setCompareSnapshot,
   } = useAppStore();
 
-  const eventsEnabled =
-    isTimelineDelivered(timelineStatus?.status) ||
-    (timelineRequestId == null && snapshots.length > 0);
   const { data: propertyEvents } = usePropertyEventsQuery(
     parcelId,
-    eventsEnabled,
+    recordsEnabled,
   );
 
   const [activeFilters, setActiveFilters] = useState<Set<ImagerySource>>(

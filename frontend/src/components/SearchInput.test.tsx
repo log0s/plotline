@@ -91,6 +91,7 @@ async function renderPanel() {
         timelineStatus={null}
         snapshots={[]}
         imageryLoading={false}
+        recordsEnabled={false}
       />
       <LocationProbe />
     </>,

@@ -148,7 +148,18 @@ export function stubFinishedParcel(
 
 /** Call from `beforeEach`. Returns the API the page will talk to. */
 export function setUpPage(): FakeApi {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // The page's clock is faked: polls, retries and delays. setImmediate is
+  // left real, because a Response body is read on the real event loop.
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
   // MapView asks a canvas for WebGL before it builds a map.
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
     {} as never,
@@ -183,9 +194,25 @@ export function openApp(entries: Entry[]) {
   return { router, queryClient, ...view };
 }
 
-/** Let `ms` of the page's own clock pass: polls, retries, delayed refetches. */
+// Node's, which the DOM typings do not declare.
+const realTurn = (
+  globalThis as unknown as { setImmediate: (fn: () => void) => void }
+).setImmediate;
+
+/**
+ * Let `ms` of the page's own clock pass: polls, retries, delayed refetches.
+ *
+ * In slices, each its own `act` with a turn of the real event loop: an
+ * answer leads to a render that leads to the next request with no timer in
+ * between. React renders when an `act` ends, and reading a Response body
+ * takes a real turn.
+ */
 export async function pass(ms: number): Promise<void> {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
+  const slices = 40;
+  for (let i = 0; i < slices; i++) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms / slices);
+      await new Promise<void>((resolve) => realTurn(resolve));
+    });
+  }
 }

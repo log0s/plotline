@@ -29,6 +29,7 @@ async function renderPanel(timeline: unknown) {
       timelineStatus={timeline as TimelineRequest}
       snapshots={[]}
       imageryLoading={false}
+      recordsEnabled
     />,
   );
   // ParcelInfo mounts DemographicsPanel, whose two queries resolve on a later
@@ -80,9 +81,6 @@ describe("ParcelInfo partial timeline", () => {
     ).toBeInTheDocument();
   });
 
-  it("enables demographics for a partial timeline", async () => {
-    await renderPanel(partial);
-
-    expect(getDemographics).toHaveBeenCalled();
-  });
+  // Whether a partial run lets the records be asked for is the page's call
+  // now: see "asks for both when the run is partial" in ExplorePage.test.tsx.
 });

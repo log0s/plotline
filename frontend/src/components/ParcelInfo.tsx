@@ -13,7 +13,6 @@ import type {
   TimelineRequest,
   TimelineRequestTask,
 } from "../types";
-import { isTimelineDelivered } from "../utils/timelineStatus";
 
 function TaskRow({ task }: { task: TimelineRequestTask }) {
   const label = SOURCE_LABELS[task.source] ?? task.source;
@@ -83,6 +82,9 @@ interface ParcelInfoProps {
   timelineStatus: TimelineRequest | null;
   snapshots: ImagerySnapshot[];
   imageryLoading: boolean;
+  /** Whether census and property records may be asked for yet. The page
+   * decides: it knows whether the run it follows has been delivered. */
+  recordsEnabled: boolean;
 }
 
 interface DataRowProps {
@@ -109,6 +111,7 @@ export function ParcelInfo({
   timelineStatus,
   snapshots,
   imageryLoading,
+  recordsEnabled,
 }: ParcelInfoProps) {
   const navigate = useNavigate();
   const geocodeMutation = useGeocodeMutation();
@@ -290,10 +293,7 @@ export function ParcelInfo({
         <div className="mt-6 -mx-5">
           <DemographicsPanel
             parcelId={parcel.parcel_id}
-            enabled={
-              isTimelineDelivered(timelineStatus?.status) ||
-              (timelineRequestId == null && snapshots.length > 0)
-            }
+            enabled={recordsEnabled}
             censusStatus={taskStatus("census")}
             propertyStatus={propertyTask?.status}
             propertyCoverage={propertyTask?.coverage ?? null}
