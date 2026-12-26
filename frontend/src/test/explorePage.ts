@@ -85,8 +85,17 @@ export function run(
   };
 }
 
+/** A second parcel, for tests that leave one page for another. */
+export const OTHER_PARCEL = "e032a469-d6c9-49d6-927e-e26779cea3a6";
+export const OTHER_RUN = "7090d5ad-d252-44ea-8010-3ddfb32592e3";
+/** Its rows: the same pictures under ids of their own. */
+export const OTHER_ROWS: ImagerySnapshot[] = [TOPO, LANDSAT, NAIP_NEW].map(
+  (row, i) => ({ ...row, id: `0000000${i}-0000-4000-8000-00000000000${i}` }),
+);
+
 export interface ParcelStubs {
   parcelId?: string;
+  runId?: string;
   snapshots?: ImagerySnapshot[];
 }
 
@@ -98,6 +107,7 @@ export function stubFinishedParcel(
   api: FakeApi,
   {
     parcelId = PARCEL,
+    runId = RUN,
     snapshots = [TOPO, LANDSAT, NAIP_OLD, NAIP_NEW],
   }: ParcelStubs = {},
 ): void {
@@ -115,11 +125,15 @@ export function stubFinishedParcel(
     "POST",
     `/parcels/${parcelId}/timeline`,
     json(
-      { timeline_request_id: RUN, refresh_request_id: null },
+      { timeline_request_id: runId, refresh_request_id: null },
       { status: 202 },
     ),
   );
-  api.on("GET", `/timeline-requests/${RUN}`, json(run(RUN, "complete")));
+  api.on(
+    "GET",
+    `/timeline-requests/${runId}`,
+    json(run(runId, "complete", { parcel_id: parcelId })),
+  );
   api.on(
     "GET",
     `/parcels/${parcelId}/demographics`,

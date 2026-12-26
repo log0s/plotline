@@ -64,13 +64,30 @@ export default function ExplorePage() {
     !isTimelineTerminal(timelineRequestQuery.data?.status);
   const imageryQuery = useImageryQuery(parcelId, timelineActive);
 
+  // A parcel change clears what the last parcel left behind. This effect is
+  // declared above every effect that selects a snapshot or asks for the run:
+  // effects run in declaration order, and a page mounted with its list
+  // already cached has rows on the first render, so a reset that ran last
+  // undid the selection and sent the trigger twice (NV-29). Compare mode and
+  // its two snapshots live in the store too, and outlive the page (NV-27).
+  const triggeredForRef = useRef<string | null>(null);
+  const autoSelectedForRef = useRef<string | null>(null);
+  const snapParamApplied = useRef(false);
+  useEffect(() => {
+    autoSelectedForRef.current = null;
+    triggeredForRef.current = null;
+    snapParamApplied.current = false;
+    setTriggeredRequestId(null);
+    setTriggerError(null);
+    useAppStore.getState().reset();
+  }, [parcelId]);
+
   // Deep-link / backfill recovery: if parcel was reached without a fresh
   // geocode (no timelineRequestId from nav state), call trigger_timeline
   // so the backend can run maybe_refetch_for_backfill and dispatch a new
   // Celery task if any sources are missing (e.g. usgs_topo on older parcels).
   // The endpoint is idempotent — returns the existing request when nothing
   // needs refetching.
-  const triggeredForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!parcelId) return;
     if (triggeredForRef.current === parcelId) return;
@@ -102,7 +119,6 @@ export default function ExplorePage() {
 
   // Auto-select the most recent NAIP snapshot (or most recent overall)
   // the first time snapshots arrive for this parcel.
-  const autoSelectedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!parcelId) return;
     if (autoSelectedForRef.current === parcelId) return;
@@ -118,7 +134,6 @@ export default function ExplorePage() {
   }, [parcelId, snapshots, setSelectedSnapshot, searchParams]);
 
   // Apply ?snap= query param on initial load (deep link support).
-  const snapParamApplied = useRef(false);
   useEffect(() => {
     if (snapParamApplied.current || snapshots.length === 0) return;
     const snapId = searchParams.get("snap");
@@ -148,17 +163,6 @@ export default function ExplorePage() {
     },
     [setSelectedSnapshot, setSearchParams],
   );
-
-  // Reset guards + selection state when parcel changes
-  useEffect(() => {
-    autoSelectedForRef.current = null;
-    triggeredForRef.current = null;
-    snapParamApplied.current = false;
-    setTriggeredRequestId(null);
-    setTriggerError(null);
-    useAppStore.getState().setSelectedSnapshot(null);
-    useAppStore.getState().setSelectedEvent(null);
-  }, [parcelId]);
 
   const parcel = parcelQuery.data ?? null;
   const loadError = parcelQuery.error;
