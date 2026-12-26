@@ -232,6 +232,34 @@ def test_timeline_route_503s_for_a_never_run_parcel_under_the_kill_switch(
     assert resp.headers["retry-after"] == "120"
 
 
+def test_a_refusal_lets_a_page_on_another_origin_read_its_wait(
+    client: TestClient, db: Session
+) -> None:
+    """ES-1: the page and the API are two origins, and a browser shows a
+    cross-origin page only the response headers the API exposes. Without
+    ``expose_headers`` the 120 above reaches the browser and not the page,
+    which then cannot wait as long as it was asked to.
+
+    Delete-the-fix: drop ``expose_headers`` from the middleware in
+    ``app/main.py`` and the last assertion raises KeyError.
+    """
+    from app.config import get_settings
+
+    origin = get_settings().cors_origins[0]
+    pid = uuid.uuid4()
+    _insert_parcel(db, pid)
+
+    with patch(
+        "app.services.imagery.get_settings", return_value=_settings(accept_new_parcels=False)
+    ):
+        resp = client.post(f"/api/v1/parcels/{pid}/timeline", headers={"Origin": origin})
+
+    assert resp.status_code == 503
+    assert resp.headers["retry-after"] == "120"
+    assert resp.headers["access-control-allow-origin"] == origin
+    assert "retry-after" in resp.headers["access-control-expose-headers"].lower()
+
+
 def test_backfill_is_suppressed_quietly_when_refused(db: Session) -> None:
     """Optional work on a parcel that already renders: log, return None, no error."""
     from datetime import UTC, datetime, timedelta

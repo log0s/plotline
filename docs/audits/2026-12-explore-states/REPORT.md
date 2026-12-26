@@ -9,6 +9,11 @@ Production was not written to. One production read was made: a `GET
 /api/v1/health` with an `Origin` header, to see the API's CORS headers
 (finding ES-1).
 
+*Later (2026-12-26): the owner answered this report the same day. The calls,
+and what was built on them, are in "After the owner's calls" at the end. What
+comes before that section is as first committed, except the notes marked
+"Later".*
+
 ## The short version
 
 1. All 16 items are built. Every finding was reproduced at HEAD with a
@@ -156,6 +161,10 @@ the trigger.
 
 The second row is what the brief asked for. The third row is what happens in
 production today (Deviations, 1).
+
+*Later (2026-12-26): the API now exposes the header, on this branch, so the
+second row is what a browser will see once that is deployed. The third row
+stays as the fallback for a header that cannot be read.*
 
 ### 9. TM-1 (`d3831a8`)
 
@@ -379,6 +388,8 @@ The API and the page deploy separately. Steps 1 to 3 need only the API.
    https://plotline.land"
    https://log0s-plotline-api.fly.dev/api/v1/health | grep -i expose`.
    No output means the page cannot read `Retry-After`.
+   *Later (2026-12-26): after this branch is deployed, expect
+   `access-control-expose-headers: Retry-After`.*
 4. **The page is the new build.** `curl -s https://plotline.land/ | grep -o
    'assets/index-[^"]*\.js'`, then fetch that file and `grep -c "could not be
    loaded right now"`. Expect 1.
@@ -424,6 +435,8 @@ would have to cause.
      change.
    - **Why I did not make it:** the brief allows one backend change and
      excludes any other. STATUS.md ES-1.
+   - *Later (2026-12-26): the owner's call is to add it here. It is added;
+     see "After the owner's calls", 1.*
 2. **The control appears when the automatic tries are spent, not before.**
    A control shown earlier would let a click undercut `Retry-After`. With a
    readable 120 s that is four minutes of banner before the control. A
@@ -496,3 +509,28 @@ Run at the branch's head, before this report's commit.
 The page tests print React "not wrapped in act(...)" warnings to stderr.
 They come from timers the fake clock fires between assertions and do not
 fail anything.
+
+## After the owner's calls (2026-12-26)
+
+Added after the report was first committed. Same branch, same state: not
+merged, not pushed, not deployed.
+
+### 1. ES-1: the API exposes `Retry-After`
+
+- **The call:** add it on this branch, with a test that sends an `Origin`
+  and fails without the line. The page must keep working when the header
+  cannot be read.
+- **Changed:** `expose_headers=["Retry-After"]` on the `CORSMiddleware` in
+  `backend/app/main.py`. It is the batch's second backend change, by that
+  call.
+- **Test:** `test_a_refusal_lets_a_page_on_another_origin_read_its_wait`
+  (`test_admission.py`). It posts a trigger that admission refuses, with an
+  `Origin`, and reads `Retry-After: 120` and
+  `Access-Control-Expose-Headers` off the 503.
+- **Delete the fix:** without the line the test fails with a `KeyError` on
+  `access-control-expose-headers`.
+- **The page is not changed.** It already waits on a `Retry-After` it can
+  read and goes straight to the control when it cannot; "offers the try at
+  once when it cannot read the wait" still pins the second case. Until the
+  API is deployed, production is that second case.
+

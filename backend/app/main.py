@@ -59,6 +59,12 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
+        # A browser shows a page on another origin only the response headers
+        # listed here, and the page and this API are two origins. The page
+        # waits as long as a refusal's Retry-After says before it asks again
+        # (the imagery list's 503, admission's 503); unexposed, the header
+        # reaches the browser and not the page (STATUS.md ES-1).
+        expose_headers=["Retry-After"],
     )
 
     # ── Routers ───────────────────────────────────────────────────────────────
