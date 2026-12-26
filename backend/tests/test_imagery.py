@@ -2216,6 +2216,82 @@ def test_a_recent_run_of_the_same_source_suppresses_the_backfill(db: Session) ->
     assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # SimpleNamespace
 
 
+# ── The run a page follows (STATUS.md NV-08) ─────────────────────────────────
+
+
+def test_a_scoped_backfill_starts_but_the_page_follows_the_full_run(db: Session) -> None:
+    """NV-08: a Landsat-only retry on a parcel whose full run is complete.
+
+    Delete-the-fix: return the backfill from ``start_backfill_if_due`` and the
+    id assertion fails.
+    """
+    from app.services import imagery
+
+    parcel, full_run, _ = _ledger_backfill_parcel(db)
+
+    with patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch:
+        followed = imagery.start_backfill_if_due(db, parcel, full_run)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert followed.id == full_run.id  # type: ignore[attr-defined]  # the helper returns objects
+    started = dispatch.call_args.args[1]
+    assert started.sources == ["landsat"]
+    assert started.id != full_run.id  # type: ignore[attr-defined]  # as above
+
+
+def test_a_full_scope_backfill_is_the_run_the_page_follows(db: Session) -> None:
+    """A full-scope backfill is the parcel's current run from the moment it is
+    queued, so its id is the one to poll."""
+    from app.services import imagery
+
+    parcel, full_run = _backfill_setup(db, "failed")
+
+    with patch.object(imagery, "dispatch_timeline_task", return_value=True):
+        followed = imagery.start_backfill_if_due(db, parcel, full_run)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert followed.id != full_run.id  # type: ignore[attr-defined]  # the helper returns objects
+    assert followed.sources == sorted(imagery.FULL_SCOPE)
+
+
+def test_a_backfill_that_was_not_queued_does_not_replace_the_run(db: Session) -> None:
+    """A full-scope backfill the broker refused is already failed. The page
+    keeps the finished run.
+
+    Delete-the-fix: drop ``queued`` from the condition and the failed
+    backfill's id is returned.
+    """
+    from app.services import imagery
+
+    parcel, full_run = _backfill_setup(db, "failed")
+
+    with patch.object(imagery, "dispatch_timeline_task", return_value=False):
+        followed = imagery.start_backfill_if_due(db, parcel, full_run)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert followed.id == full_run.id  # type: ignore[attr-defined]  # the helper returns objects
+
+
+def test_the_trigger_answers_with_the_full_run_when_a_scoped_backfill_starts(
+    client: TestClient, db: Session
+) -> None:
+    """NV-08 at the route a deep link calls.
+
+    Delete-the-fix: answer with the request ``maybe_refetch_for_backfill``
+    returned and the id is the Landsat backfill's.
+    """
+    from app.services import imagery
+
+    parcel, full_run, _ = _ledger_backfill_parcel(db)
+
+    with (
+        patch.object(db, "get", return_value=parcel),
+        patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch,
+    ):
+        resp = client.post(f"/api/v1/parcels/{parcel.id}/timeline")  # type: ignore[attr-defined]  # SimpleNamespace
+
+    assert resp.status_code == 202
+    assert resp.json()["timeline_request_id"] == str(full_run.id)  # type: ignore[attr-defined]  # as above
+    assert dispatch.call_args.args[1].sources == ["landsat"]
+
+
 # ── A tile matches its scene (STATUS.md NV-07) ───────────────────────────────
 #
 # A re-run repoints a served row at another scene and keeps the row's id, so

@@ -367,18 +367,10 @@ async def geocode_address(
                 db, parcel.id
             )
 
-            if not is_new_request:
-                refetch_req = imagery_service.maybe_refetch_for_backfill(
-                    db,
-                    parcel,
-                    timeline_req,
-                )
-                if refetch_req is not None:
-                    timeline_req = refetch_req
-                    is_new_request = True
-
             if is_new_request:
                 imagery_service.dispatch_timeline_task(db, timeline_req)
+            else:
+                timeline_req = imagery_service.start_backfill_if_due(db, parcel, timeline_req)
 
             return timeline_req.id
         except AdmissionRefused as exc:

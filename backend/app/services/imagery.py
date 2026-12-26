@@ -775,6 +775,24 @@ def maybe_refetch_for_backfill(
     return new_req
 
 
+def start_backfill_if_due(db: Session, parcel: Parcel, current: TimelineRequest) -> TimelineRequest:
+    """Start a backfill if one is due. Returns the run the page should follow.
+
+    That is the backfill only when it is full scope and was queued: it is then
+    the parcel's current run, by ``_find_reusable_request``'s own rule. A
+    scoped backfill never is (NV-08). Its status describes one or two sources,
+    so a failed Landsat retry read as "Timeline failed" on a parcel whose full
+    run was complete, and the page never asked for its records.
+    """
+    backfill = maybe_refetch_for_backfill(db, parcel, current)
+    if backfill is None:
+        return current
+    queued = dispatch_timeline_task(db, backfill)
+    if queued and len(backfill.sources) == len(FULL_SCOPE):
+        return backfill
+    return current
+
+
 def _ledger_backfill_sources(db: Session, parcel_id: uuid.UUID) -> set[str]:
     """Task sources with at least one group the retry policy says to retry."""
     from app.services import ledger as ledger_service

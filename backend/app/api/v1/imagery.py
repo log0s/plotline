@@ -90,20 +90,13 @@ def trigger_timeline(
             status_code=503, detail=REFUSED_DETAIL, headers={"Retry-After": "120"}
         ) from exc
 
-    if not is_new:
-        parcel = db.get(Parcel, parcel_id)
-        if parcel:
-            refetch_req = imagery_service.maybe_refetch_for_backfill(
-                db,
-                parcel,
-                request,
-            )
-            if refetch_req is not None:
-                request = refetch_req
-                is_new = True
-
     if is_new:
         imagery_service.dispatch_timeline_task(db, request)
+        return TriggerTimelineResponse(timeline_request_id=request.id)
+
+    parcel = db.get(Parcel, parcel_id)
+    if parcel:
+        request = imagery_service.start_backfill_if_due(db, parcel, request)
 
     return TriggerTimelineResponse(timeline_request_id=request.id)
 

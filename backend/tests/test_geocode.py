@@ -127,6 +127,54 @@ def test_geocode_dedup_returns_existing(client: TestClient) -> None:
     assert body["timeline_request_id"] == str(mock_req.id)
 
 
+def test_geocode_answers_with_the_full_run_when_a_scoped_backfill_starts(
+    client: TestClient,
+) -> None:
+    """NV-08: searching a healthy address must not hand the page a small
+    backfill's id. If that backfill failed, the page said "Timeline failed".
+
+    Delete-the-fix: return the request ``maybe_refetch_for_backfill`` produced
+    and the id assertion fails.
+    """
+    mock_parcel, _ = make_mock_parcel(is_new=False)
+    full_run = _mock_timeline_request()
+    full_run.status = "complete"
+    backfill = _mock_timeline_request()
+    backfill.sources = ["landsat"]
+
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ),
+        patch(
+            "app.api.v1.geocode.parcels_service.get_or_create_parcel",
+            return_value=(mock_parcel, False),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.get_or_create_timeline_request",
+            return_value=(full_run, False),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.maybe_refetch_for_backfill",
+            return_value=backfill,
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.dispatch_timeline_task",
+            return_value=True,
+        ) as dispatch,
+    ):
+        response = client.post(
+            "/api/v1/geocode",
+            json={"address": "1600 Pennsylvania Ave NW, Washington DC"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["timeline_request_id"] == str(full_run.id)
+    assert dispatch.call_args.args[1] is backfill
+
+
 def test_geocode_address_not_found_returns_422(client: TestClient) -> None:
     """An address that can't be geocoded returns 422."""
     with (
