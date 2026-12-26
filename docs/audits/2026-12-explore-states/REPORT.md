@@ -555,3 +555,19 @@ merged, not pushed, not deployed.
 - **For the production check list:** `/explore/not-a-uuid` reads "Parcel not
   found", after one `GET /parcels/not-a-uuid`.
 
+### 3. Accepted as built
+
+By the owner, with no change to the code:
+
+- **ES-5:** the census and property panel's two requests have no retry
+  control (Deviations, 6).
+- **The withheld notice's single manual control**, with no automatic re-ask
+  (Deviations, 3).
+- **The `main.tsx` and `router.tsx` changes** (Deviations, 7).
+
+### 4. Before the merge
+
+The owner drives a real browser against the local stack. This report's
+fourth point in "The short version" stands until then: no browser has seen
+the page.
+
