@@ -2,6 +2,7 @@
 
 Handles the get-or-create deduplication pattern:
   - Given a geocode result, look for an existing parcel within 50 metres
+    that is the same address
   - If found, return the existing parcel (deduplication)
   - If not found, insert a new parcel and return it
 """
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models.parcels import Parcel
+from app.services.address_normalizer import house_number
 from app.services.admission import ensure_admission
 from app.services.geocoder import GeocodeResult
 
@@ -42,18 +44,39 @@ def _lock_parcel_location(db: Session, latitude: float, longitude: float) -> Non
     db.execute(sa_text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": key})
 
 
+def is_same_address(address: str, other: str) -> bool:
+    """Whether two addresses a few metres apart are one place.
+
+    The owner's rule (NV-03, 2026-12-24): the house numbers match. The street
+    is not compared, because the geocoder and Photon spell one street several
+    ways and a strict comparison stores the same house twice (NORM-6). Where
+    either side has no house number, only an equal address is the same.
+    """
+    number, other_number = house_number(address), house_number(other)
+    if number and other_number:
+        return number == other_number
+    return _folded(address) == _folded(other)
+
+
+def _folded(address: str) -> str:
+    return " ".join(address.casefold().split())
+
+
 def find_nearby_parcel(
     db: Session,
     latitude: float,
     longitude: float,
     radius_meters: float,
+    address: str,
 ) -> Parcel | None:
-    """Find an existing parcel within `radius_meters` of the given point.
+    """Find the existing parcel for ``address`` within `radius_meters` of the point.
 
     Uses PostGIS ST_DWithin on geography type so the distance is in metres,
-    not degrees.
+    not degrees. Distance alone is not enough: the house next door is within
+    the radius too, and returning it serves the neighbour's address, sales
+    and permits (NV-03).
 
-    Returns the nearest parcel, or None if no match exists.
+    Returns the nearest parcel that is the same address, or None.
     """
     geography_type = Geography(geometry_type="POINT", srid=4326)
 
@@ -63,7 +86,7 @@ def find_nearby_parcel(
         geography_type,
     )
 
-    result = (
+    nearby = (
         db.query(Parcel)
         .filter(
             ST_DWithin(
@@ -73,9 +96,12 @@ def find_nearby_parcel(
             )
         )
         .order_by(ST_Distance(cast(Parcel.point, geography_type), query_point))
-        .first()
+        .all()
     )
-    return result
+    return next(
+        (p for p in nearby if is_same_address(address, p.normalized_address or p.address)),
+        None,
+    )
 
 
 def get_or_create_parcel(
@@ -86,8 +112,8 @@ def get_or_create_parcel(
 ) -> tuple[Parcel, bool]:
     """Return (parcel, is_new).
 
-    Looks for an existing parcel within the configured deduplication radius.
-    Creates a new parcel if none is found.
+    Looks for an existing parcel within the configured deduplication radius
+    that is the same address. Creates a new parcel if none is found.
 
     Args:
         db:             SQLAlchemy session.
@@ -105,6 +131,7 @@ def get_or_create_parcel(
         latitude=geocode_result.latitude,
         longitude=geocode_result.longitude,
         radius_meters=settings.parcel_dedup_radius_meters,
+        address=geocode_result.normalized_address,
     )
 
     if existing:

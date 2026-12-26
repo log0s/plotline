@@ -188,3 +188,27 @@ def test_dedup_radius_config_is_respected() -> None:
     mock_find.assert_called_once()
     call_kwargs = mock_find.call_args
     assert call_kwargs.kwargs["radius_meters"] == settings.parcel_dedup_radius_meters
+
+
+# ── What counts as the same address (NV-03) ──────────────────────────────────
+
+
+def test_same_address_is_decided_by_the_house_number() -> None:
+    from app.services.parcels import is_same_address
+
+    assert is_same_address(
+        "1437 BANNOCK ST, DENVER, CO, 80202", "1437 Bannock Street, Denver, Colorado 80202"
+    )
+    assert not is_same_address(
+        "1435 BANNOCK ST, DENVER, CO, 80202", "1437 BANNOCK ST, DENVER, CO, 80202"
+    )
+
+
+def test_without_a_house_number_only_an_equal_address_is_the_same() -> None:
+    from app.services.parcels import is_same_address
+
+    street = "Bannock Street, Denver, Colorado 80273"
+    assert is_same_address(street, "bannock street,  denver, colorado 80273")
+    assert not is_same_address(street, "1437 BANNOCK ST, DENVER, CO, 80202")
+    assert not is_same_address(street, "Bannock St, Denver, CO 80273")
+    assert not is_same_address("Cupertino, California 95014", "Apple Park Way, Cupertino")

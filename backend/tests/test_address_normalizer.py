@@ -17,6 +17,7 @@ import pytest
 from app.services.address_normalizer import (
     extra_directions,
     extract_search_terms,
+    house_number,
     is_address_match,
     match_records,
     normalize_address,
@@ -528,3 +529,25 @@ def test_city_from_address(raw: str, expected: str | None) -> None:
     from app.services.address_normalizer import city_from_address
 
     assert city_from_address(raw) == expected
+
+
+# ── house_number (NV-03, AA4) ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("1437 BANNOCK ST, DENVER, CO, 80202", "1437"),
+        ("1437 Bannock Street, Denver, Colorado 80202", "1437"),
+        ("123a Main St, Springfield", "123A"),
+        ("40-12 Bell Blvd, Queens, NY", "40-12"),
+        ("1 World Trade Center, New York", "1"),
+        ("Bannock Street, Denver, Colorado 80273", None),
+        ("16th Street Mall, Denver, Colorado", None),
+        ("Cupertino, California 95014", None),
+        ("12345, Berlin, New York", None),
+        ("", None),
+    ],
+)
+def test_house_number(address: str, expected: str | None) -> None:
+    assert house_number(address) == expected

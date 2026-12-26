@@ -152,6 +152,23 @@ def extract_search_terms(address: str) -> tuple[str, str]:
     return raw[0], _strip_ordinal(raw[1 + start])
 
 
+# 1437, 123A, 40-12 (Queens). An ordinal such as 12TH is a street name.
+_HOUSE_NUMBER_RE = re.compile(r"^\d+(?:-\d+)?[A-Z]?$")
+
+
+def house_number(address: str) -> str | None:
+    """The house number an address starts with, or None when it has none.
+
+    ``"Bannock Street, Denver, Colorado"`` and ``"Cupertino, California
+    95014"`` have none. Neither has ``"12345, Berlin, New York"``: a number
+    with no street after it is not a house on one.
+    """
+    tokens = _clean_tokens(_street_line(address))
+    if len(tokens) < 2 or not _HOUSE_NUMBER_RE.match(tokens[0]):
+        return None
+    return tokens[0]
+
+
 def city_from_address(address: str) -> str | None:
     """The city component of a geocoded address, or None if there isn't one.
 

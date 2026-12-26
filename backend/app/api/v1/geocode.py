@@ -177,7 +177,7 @@ def _served_name_for(lat: float, lon: float) -> str | None:
     summary="Geocode a US address",
     description=(
         "Submits an address to the US Census Geocoder, deduplicates against "
-        "existing parcels within 50 m, and returns the parcel record."
+        "existing parcels of the same address within 50 m, and returns the parcel record."
     ),
     responses={
         422: {"description": "Address could not be geocoded or validation failed"},
