@@ -65,6 +65,7 @@ const card = (row: ImagerySnapshot) => control(named(row));
 const pressed = () =>
   within(timeline())
     .queryAllByRole("button", { pressed: true })
+    .filter((button) => button !== control("Compare"))
     .map((button) => button.getAttribute("aria-label"));
 const tilesOf = (row: { id: string; scene_key: string | null }) =>
   `/api/v1/imagery/${row.id}/tiles/{z}/{x}/{y}?scene=${row.scene_key}`;
@@ -839,5 +840,122 @@ describe("images the list could not sign (NV-10)", () => {
     expect(listAsked()).toBe(settled + 1);
     expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
     expect(card(NAIP_NEW)).toBeInTheDocument();
+  });
+});
+
+/**
+ * A page on `rows` whose list will be asked for again without a reload: a
+ * run is in flight above the finished one. `relist` ends that run with a
+ * new list behind it, which is how a heal replaces a scene under an open
+ * page.
+ */
+async function openBeforeRelist(rows: ImagerySnapshot[]) {
+  stubFinishedParcel(api, { snapshots: rows });
+  api.on(
+    "POST",
+    TRIGGER,
+    json({ timeline_request_id: RUN, refresh_request_id: RUN_ABOVE }),
+  );
+  api.on("GET", status(RUN_ABOVE), json(run(RUN_ABOVE, "processing")));
+  openApp([`/explore/${PARCEL}`]);
+  await screen.findByRole("region", { name: "Timeline" });
+  await pass(3000);
+}
+
+async function relist(rows: ImagerySnapshot[]) {
+  api.on("GET", IMAGERY, json(imageryList(rows)));
+  api.on("GET", status(RUN_ABOVE), json(run(RUN_ABOVE, "complete")));
+  await pass(5000);
+}
+
+/** The same row after its scene was replaced: same id, another picture. */
+const replaced = (row: ImagerySnapshot, date: string): ImagerySnapshot => ({
+  ...row,
+  capture_date: date,
+  scene_key: `replacement-of-${row.scene_key}`,
+  thumbnail_url: `https://thumbnails.test/${row.id}/${date}.png`,
+});
+
+// STATUS.md TM-1. The selected snapshot and both compare snapshots were
+// objects in the store, replaced only by a click. After a refetch the cards
+// were the fresh rows and the map still drew the old ones.
+describe("the selection follows the row (TM-1)", () => {
+  const rows = [LANDSAT, NAIP_OLD, NAIP_NEW];
+
+  it("draws the selected row's new scene after the list is asked for again", async () => {
+    await openBeforeRelist(rows);
+    expect(shownTiles()).toEqual([[tilesOf(NAIP_NEW)]]);
+    const fresh = replaced(NAIP_NEW, "2024-07-04");
+
+    await relist([LANDSAT, NAIP_OLD, fresh]);
+
+    expect(pressed()).toEqual([named(fresh)]);
+    expect(shownTiles()).toEqual([[tilesOf(fresh)]]);
+  });
+
+  it("does not keep a selected row that is gone", async () => {
+    await openBeforeRelist(rows);
+
+    await relist([LANDSAT, NAIP_OLD]);
+
+    expect(pressed()).toEqual([]);
+    expect(shownTiles()).toEqual([[]]);
+  });
+
+  it("draws both compared rows' new scenes", async () => {
+    await openBeforeRelist(rows);
+    fireEvent.click(control("Compare"));
+    fireEvent.click(card(LANDSAT));
+    fireEvent.click(card(NAIP_NEW));
+    await pass(500);
+    expect(shownTiles()).toEqual([[tilesOf(LANDSAT)], [tilesOf(NAIP_NEW)]]);
+    const left = replaced(LANDSAT, "1985-07-04");
+    const right = replaced(NAIP_NEW, "2024-07-04");
+
+    await relist([left, NAIP_OLD, right]);
+
+    expect(pressed()).toEqual([named(left), named(right)]);
+    expect(shownTiles()).toEqual([[tilesOf(left)], [tilesOf(right)]]);
+  });
+
+  it("does not keep a compared row that is gone", async () => {
+    await openBeforeRelist(rows);
+    fireEvent.click(control("Compare"));
+    fireEvent.click(card(LANDSAT));
+    fireEvent.click(card(NAIP_NEW));
+    await pass(500);
+
+    await relist([NAIP_OLD, NAIP_NEW]);
+
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+    expect(shownTiles().flat()).not.toContain(tilesOf(LANDSAT));
+  });
+});
+
+// STATUS.md TM-4. A card remembered "my thumbnail failed" for as long as it
+// was mounted, and a card is mounted per row id, so the replacement scene's
+// thumbnail was never tried.
+describe("a thumbnail that failed (TM-4)", () => {
+  const thumbnail = (row: ImagerySnapshot) =>
+    within(card(row)).queryByRole("img");
+
+  it("is tried again when the row's scene changes", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_NEW]);
+    fireEvent.error(thumbnail(NAIP_NEW)!);
+    expect(thumbnail(NAIP_NEW)).not.toBeInTheDocument();
+    const fresh = replaced(NAIP_NEW, "2024-07-04");
+
+    await relist([LANDSAT, fresh]);
+
+    expect(thumbnail(fresh)).toHaveAttribute("src", fresh.thumbnail_url);
+  });
+
+  it("stays hidden while the scene is the same", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_NEW]);
+    fireEvent.error(thumbnail(NAIP_NEW)!);
+
+    await relist([LANDSAT, NAIP_NEW, NAIP_OLD]);
+
+    expect(thumbnail(NAIP_NEW)).not.toBeInTheDocument();
   });
 });

@@ -244,5 +244,6 @@ export interface AppState {
   setSelectedEvent: (event: PropertyEvent | null) => void;
   setCompareMode: (mode: boolean) => void;
   setCompareSnapshot: (index: 0 | 1, snapshot: ImagerySnapshot | null) => void;
+  syncSnapshots: (rows: ImagerySnapshot[]) => void;
   reset: () => void;
 }

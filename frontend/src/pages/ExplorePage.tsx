@@ -181,6 +181,14 @@ export default function ExplorePage() {
   // Rows the list left out because it could not sign them just now (NV-10).
   const withheld = imageryQuery.data?.withheld ?? 0;
 
+  // The store holds copies of rows. Each new list replaces them (TM-1).
+  // Declared above the effects that select, so a first selection is made
+  // from the list it is synced against.
+  const listAnswered = imageryQuery.data != null;
+  useEffect(() => {
+    if (listAnswered) useAppStore.getState().syncSnapshots(snapshots);
+  }, [listAnswered, snapshots]);
+
   const imageryLoading = imageryQuery.isLoading;
   // "None found" and a count of zero are claims about an answer (NV-31).
   const imageryLoaded = imageryQuery.isSuccess;

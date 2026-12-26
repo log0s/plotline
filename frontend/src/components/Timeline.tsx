@@ -642,7 +642,11 @@ function SnapshotCard({
   compareSlot,
   compareAwaiting,
 }: SnapshotCardProps) {
-  const [imgError, setImgError] = useState(false);
+  // The failure belongs to a scene, not to the card: a card is mounted per
+  // row id and outlives the scene it first showed (TM-4).
+  const scene = snapshot.scene_key ?? snapshot.thumbnail_url;
+  const [failedScene, setFailedScene] = useState<string | null>(null);
+  const imgError = failedScene != null && failedScene === scene;
   const source = snapshot.source;
   const isTopo = source === "usgs_topo";
 
@@ -695,7 +699,7 @@ function SnapshotCard({
             className="w-full h-full object-cover"
             loading="lazy"
             decoding="async"
-            onError={() => setImgError(true)}
+            onError={() => setFailedScene(scene)}
           />
         ) : (
           <div

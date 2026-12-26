@@ -43,6 +43,36 @@ export const useAppStore = create<AppState>((set) => ({
       return { compareSnapshots: updated };
     }),
 
+  // What is selected is a copy of a row, and the list it came from is
+  // refetched under it. After a refetch each held snapshot becomes the fresh
+  // row with the same id, so the map draws the scene the card names; a row
+  // that is gone is let go (TM-1).
+  syncSnapshots: (rows: ImagerySnapshot[]) =>
+    set((state) => {
+      const fresh = (held: ImagerySnapshot | null) =>
+        held ? (rows.find((row) => row.id === held.id) ?? null) : null;
+      const selectedSnapshot = fresh(state.selectedSnapshot);
+      const left = fresh(state.compareSnapshots[0]);
+      const right = fresh(state.compareSnapshots[1]);
+      if (
+        selectedSnapshot === state.selectedSnapshot &&
+        left === state.compareSnapshots[0] &&
+        right === state.compareSnapshots[1]
+      ) {
+        return state;
+      }
+      return {
+        selectedSnapshot,
+        selectedYear:
+          selectedSnapshot === state.selectedSnapshot
+            ? state.selectedYear
+            : selectedSnapshot
+              ? parseInt(selectedSnapshot.capture_date.slice(0, 4), 10)
+              : null,
+        compareSnapshots: [left, right],
+      };
+    }),
+
   reset: () =>
     set({
       selectedSnapshot: null,
