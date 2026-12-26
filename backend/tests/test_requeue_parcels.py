@@ -245,6 +245,24 @@ def test_sources_does_not_swallow_a_trailing_parcel_id(
     assert f"would re-queue: {pid} [naip]" in out
 
 
+@pytest.mark.parametrize("value", ["", ",", " , "])
+def test_sources_that_names_nothing_refuses(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any, value: str
+) -> None:
+    """The NV-41 shape on the other filter: an empty --sources meant every source."""
+    pid = "11111111-1111-1111-1111-111111111111"
+    monkeypatch.setattr(script, "_known_parcels", lambda ids: set(ids))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["requeue_parcels.py", "--skip-deploy-check", "--dry-run", "--sources", value, pid],
+    )
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2
+    assert "--sources names no source" in capsys.readouterr().err
+
+
 def test_sources_speaks_the_ledgers_vocabulary() -> None:
     """``census_decennial`` is a legal --sources value and expands to the two
     census ledger sources only when the operator asked for ``census``."""
@@ -276,7 +294,7 @@ def test_ledger_selection_is_scoped_per_parcel(
     _record(committing_db, census_tasks["census"], "census_decennial", "2000", "failed", "sign_5xx")
 
     selected = script.select_from_ledger(
-        [], None, include_cloud_filtered=False, include_absent_api=False
+        None, None, include_cloud_filtered=False, include_absent_api=False
     )
 
     assert sorted(selected[landsat_parcel]) == ["landsat"]
@@ -297,10 +315,10 @@ def test_from_ledger_needs_the_flag_to_reach_absent_api(
     _record(committing_db, tasks["census"], "census_decennial", "2000", "absent", "api_no_data")
 
     without = script.select_from_ledger(
-        [], ["census_decennial"], include_cloud_filtered=False, include_absent_api=False
+        None, ["census_decennial"], include_cloud_filtered=False, include_absent_api=False
     )
     with_flag = script.select_from_ledger(
-        [], ["census_decennial"], include_cloud_filtered=False, include_absent_api=True
+        None, ["census_decennial"], include_cloud_filtered=False, include_absent_api=True
     )
 
     assert without == {}
@@ -324,7 +342,7 @@ def test_groups_narrows_selection_within_a_source(
     _record(committing_db, tasks["landsat"], "landsat", "1994", "failed", "read_timeout")
 
     narrowed = script.select_from_ledger(
-        [], None, include_cloud_filtered=False, include_absent_api=False, groups=["1993"]
+        None, None, include_cloud_filtered=False, include_absent_api=False, groups=["1993"]
     )
 
     assert [g.group_key for g in narrowed[parcel_id]["landsat"]] == ["1993"]
@@ -348,6 +366,57 @@ def test_from_ledger_narrows_to_the_ids_given(
     )
 
     assert list(selected) == [wanted]
+
+
+def test_from_ledger_with_only_unknown_ids_selects_nothing(
+    committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """NV-41: a mistyped id used to requeue every parcel with something to retry.
+
+    Delete-the-fix: pass the filtered list straight to ``select_from_ledger``
+    with ``set(parcel_ids) or None`` and the retryable parcel is selected.
+    """
+    from tests.test_ledger_selection import _parcel, _record, _run
+
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+    retryable = _parcel(committing_db)
+    tasks = _run(committing_db, retryable, sources=("landsat",), age_hours=2)
+    _record(committing_db, tasks["landsat"], "landsat", "1993", "failed", "read_timeout")
+    dispatched: list[str] = []
+    monkeypatch.setattr(
+        script.imagery_service,
+        "dispatch_timeline_task",
+        lambda db, request: dispatched.append(str(request.id)) or True,
+    )
+    mistyped = "99999999-9999-9999-9999-999999999999"
+    monkeypatch.setattr(
+        sys, "argv", ["requeue_parcels.py", "--skip-deploy-check", "--from-ledger", mistyped]
+    )
+
+    script.main()
+
+    out = capsys.readouterr().out
+    assert f"skipped {mistyped} — no such parcel" in out
+    assert "None of the 1 parcel id(s) given exists" in out
+    assert "Ledger selected 0 group(s) across 0 parcel(s)." in out
+    assert "Nothing to do." in out
+    assert dispatched == []
+
+
+def test_an_empty_id_list_is_not_the_fleet(
+    committing_db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NV-41, at the function: only ``None`` means every parcel."""
+    from tests.test_ledger_selection import _parcel, _record, _run
+
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+    retryable = _parcel(committing_db)
+    tasks = _run(committing_db, retryable, sources=("landsat",), age_hours=2)
+    _record(committing_db, tasks["landsat"], "landsat", "1993", "failed", "read_timeout")
+
+    kwargs = {"include_cloud_filtered": False, "include_absent_api": False}
+    assert script.select_from_ledger([], None, **kwargs) == {}
+    assert list(script.select_from_ledger(None, None, **kwargs)) == [retryable]
 
 
 def test_a_stranded_request_does_not_make_the_script_skip_its_parcel(

@@ -232,7 +232,7 @@ def ledger_filter(sources: list[str] | None) -> set[str] | None:
 
 
 def select_from_ledger(
-    parcel_ids: list[uuid.UUID],
+    parcel_ids: list[uuid.UUID] | None,
     sources: list[str] | None,
     *,
     include_cloud_filtered: bool,
@@ -242,9 +242,12 @@ def select_from_ledger(
 ) -> dict[uuid.UUID, dict[str, list[ledger_service.LedgerGroup]]]:
     """Parcels the retry policy has work for, and the scope each one needs.
 
-    An empty ``parcel_ids`` means the whole fleet. The scope is derived per
-    parcel, not shared: a parcel with only failed Landsat years gets a
-    Landsat-only request even when the run also selects a census-only parcel.
+    ``parcel_ids=None`` means the whole fleet, and only that does: an empty
+    list selects nothing. The two used to be one value, so ids that all
+    turned out to be unknown widened the run to every retryable parcel
+    (NV-41). The scope is derived per parcel, not shared: a parcel with only
+    failed Landsat years gets a Landsat-only request even when the run also
+    selects a census-only parcel.
 
     ``groups`` is operator scope on top of the retry policy — "just 2000 this
     time" — not a substitute for it: a group current code no longer attempts
@@ -258,7 +261,9 @@ def select_from_ledger(
     this SHA was deployed is excluded, so the run after a heal selects zero
     (Y7).
     """
-    wanted = set(parcel_ids) or None
+    if parcel_ids is not None and not parcel_ids:
+        return {}
+    wanted = set(parcel_ids) if parcel_ids is not None else None
     wanted_groups = set(groups) if groups else None
     with SessionLocal() as db:
         retryable = ledger_service.retryable_groups(
@@ -385,8 +390,11 @@ def main() -> None:
             parser.error(f"{name} only means something with --from-ledger")
 
     sources: list[str] | None = None
-    if args.sources:
+    if args.sources is not None:
         sources = [s.strip() for s in args.sources.split(",") if s.strip()]
+        # An empty list would read as "no filter", which is every source.
+        if not sources:
+            parser.error("--sources names no source")
         invalid = [s for s in sources if s not in SELECTABLE_SOURCES]
         if invalid:
             parser.error(
@@ -409,8 +417,16 @@ def main() -> None:
     # scope[pid] is what that parcel's request will declare; None means full.
     scope: dict[uuid.UUID, list[str] | None]
     if args.from_ledger:
+        # No ids typed is the fleet. Ids typed and none of them known is
+        # nothing, and is said, not the fleet (NV-41).
+        narrowed = [pid for pid in parcel_ids if pid in known] if parcel_ids else None
+        if narrowed is not None and not narrowed:
+            print(
+                f"None of the {len(parcel_ids)} parcel id(s) given exists. "
+                "Selecting nothing, not the whole fleet."
+            )
         selected = select_from_ledger(
-            [pid for pid in parcel_ids if pid in known],
+            narrowed,
             sources,
             include_cloud_filtered=args.include_cloud_filtered,
             include_absent_api=args.include_absent_api,
