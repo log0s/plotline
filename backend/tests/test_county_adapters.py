@@ -105,7 +105,34 @@ async def test_dc_sales_escapes_address() -> None:
         await adapter.fetch_sales("1600", "PENNSYLVANIA")
 
     where = mock_query.call_args_list[0].kwargs["where"]
-    assert where == "upper(PROPERTY_ADDRESS) LIKE '1600 %PENNSYLVANIA%'"
+    assert where == "upper(PROPERTY_ADDRESS) LIKE '1600 %PENNSYLVANIA%' AND LAST_SALE_PRICE > 0"
+
+
+@pytest.mark.asyncio
+async def test_dc_sales_asks_for_priced_rows_newest_first_under_a_cap_that_fits() -> None:
+    """FV-3 and G6: the featured Navy Yard address kept 20 unordered rows of 324.
+
+    Read from DC's layer on 2026-12-25 for ``1300 %4%``: 324 rows, 245 with a
+    price, 129 of those at 1300 4TH ST SE itself. Delete-the-fix, one line at
+    a time: drop the price filter and the first assertion fails; drop the
+    order and the second does; put the cap back to 20, or to the backlog
+    review's 100, and the third does.
+    """
+    from app.services.address_normalizer import extract_search_terms
+
+    adapter = DCAdapter()
+    with patch(
+        "app.services.county_adapters.query_feature_service",
+        new_callable=AsyncMock,
+        return_value=[],
+    ) as mock_query:
+        await adapter.fetch_sales(*extract_search_terms("1300 4TH ST SE, WASHINGTON, DC, 20003"))
+
+    kwargs = mock_query.call_args_list[0].kwargs
+    assert kwargs["where"] == "upper(PROPERTY_ADDRESS) LIKE '1300 %4%' AND LAST_SALE_PRICE > 0"
+    assert kwargs["order_by"] == "LAST_SALE_DATE DESC"
+    # Above the 245 priced rows that pattern returns, within the layer's 2000.
+    assert 245 < kwargs["result_record_count"] <= 2000
 
 
 # ── Adams adapter ─────────────────────────────────────────────────────────────

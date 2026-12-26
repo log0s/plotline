@@ -479,6 +479,11 @@ class DCAdapter(CountyAdapter):
         "/DCGIS_DATA/Property_and_Land_WebMercator/MapServer"
     )
     SALES_URL = f"{_PROPERTY_BASE}/56"  # ITSPE FACTS — address + last sale
+    # PROPERTY_ADDRESS ends in the ZIP, so one search word matches far more
+    # than its street: "1300 %4%" is 324 rows, 245 of them with a price
+    # (read 2026-12-25). The cap was 20 with no order, so which rows came
+    # back was up to the server (FV-3, G6). The layer allows 2000.
+    SALES_ROW_CAP = 1000
 
     _PERMITS_BASE = "https://maps2.dcgis.dc.gov/dcgis/rest/services/FEEDS/DCRA/MapServer"
     # Year-specific permit layers (query recent years for reasonable coverage)
@@ -510,8 +515,10 @@ class DCAdapter(CountyAdapter):
         sn = _escape_sql_literal(street_number)
         sname = _escape_sql_literal(street_name)
         # Anchored at the start — a leading wildcard would also match
-        # "1100 X" when searching for "100 X".
-        where = f"upper(PROPERTY_ADDRESS) LIKE '{sn} %{sname}%'"
+        # "1100 X" when searching for "100 X". Rows with no price are not
+        # sales (_parse_sale drops them), so they are not fetched: they only
+        # use up the cap.
+        where = f"upper(PROPERTY_ADDRESS) LIKE '{sn} %{sname}%' AND LAST_SALE_PRICE > 0"
         rows: list[dict[str, Any]] | None
         try:
             rows = await query_feature_service(
@@ -522,7 +529,8 @@ class DCAdapter(CountyAdapter):
                     "DEED_DATE,LAND_USE_DESCRIPTION,"
                     "APPRAISED_VALUE_CURRENT_TOTAL"
                 ),
-                result_record_count=20,
+                order_by="LAST_SALE_DATE DESC",
+                result_record_count=self.SALES_ROW_CAP,
             )
         except QUERY_ERRORS as exc:
             logger.warning("DC sales query failed", exc_info=exc)
