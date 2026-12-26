@@ -316,6 +316,47 @@ def test_real_record_shapes_still_match(parcel: str, record: str, why: str) -> N
     assert is_address_match(parcel, record), why
 
 
+# ── San Jose's street types (FV-2) ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("parcel", "record"),
+    [
+        # The local parcel: 4 rows returned, 0 matched, complete.
+        (
+            "5460 COUNTRY CLUB PKWY, SAN JOSE, CA, 95138",
+            "5460  COUNTRY CLUB PY  , SAN JOSE CA 95138",
+        ),
+        # The rest are San Jose's spelling and the Census geocoder's, both
+        # read on 2026-12-25.
+        (
+            "1309 SAN TOMAS AQUINO PKWY, SAN JOSE, CA, 95130",
+            "1309  SAN TOMAS AQUINO PY  , SAN JOSE",
+        ),
+        ("1000 BLOSSOM RIVER WAY, SAN JOSE, CA, 95123", "1000  BLOSSOM RIVER WY 5 , SAN JOSE CA"),
+        ("10 ALMADEN BLVD, SAN JOSE, CA, 95113", "10  ALMADEN BL  , SAN JOSE CA 95113-0017"),
+        ("1000 LA TERRACE CIR, SAN JOSE, CA, 95123", "1000  LA TERRACE CL  , SAN JOSE CA"),
+        ("1112 MALLARD RIDGE LOOP, SAN JOSE, CA, 95120", "1112  MALLARD RIDGE LP  , SAN JOSE CA"),
+        ("1007 CAPITOL EXPY, SAN JOSE, CA, 95121", "1007 E CAPITOL EX  , SAN JOSE CA 95121-2415"),
+        ("1071 RYMAR TER, SAN JOSE, CA, 95133", "1071  RYMAR TR  , SAN JOSE CA 95133-0000"),
+        ("1360 CHARMWOOD SQ, SAN JOSE, CA, 95117", "1360  CHARMWOOD SQ  , SAN JOSE CA"),
+        ("1555 OLD BAYSHORE HWY, SAN JOSE, CA, 95112", "1555  OLD BAYSHORE HY  , SAN JOSE CA"),
+    ],
+)
+def test_san_jose_street_types_match_the_census_spelling(parcel: str, record: str) -> None:
+    """FV-2: ``PY`` was unknown, so Country Club Parkway matched nothing.
+
+    Delete-the-fix: remove any of these abbreviations from ``SUFFIX_MAP`` and
+    its row fails, all but SQ, which the two sides already spell alike.
+    """
+    assert is_address_match(parcel, record)
+
+
+def test_an_unknown_street_type_is_not_another_types_match() -> None:
+    assert not is_address_match("10 ALMADEN BLVD, SAN JOSE, CA", "10  ALMADEN WY  , SAN JOSE CA")
+    assert not is_address_match("10 ALMADEN BLVD, SAN JOSE, CA", "10  ALMADEN CI  , SAN JOSE CA")
+
+
 # ── match_records: never both directions of one street (NV-02) ───────────────
 #
 # Delete-the-fix: make ``match_records`` keep every record that matches alone

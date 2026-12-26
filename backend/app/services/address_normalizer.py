@@ -32,6 +32,22 @@ SUFFIX_MAP = {
     "FREEWAY": "FWY",
     "ALLEY": "ALY",
     "CROSSING": "XING",
+    "LOOP": "LOOP",
+    "SQUARE": "SQ",
+    # San Jose's permit system has its own two-letter street types. Counted
+    # in its 17,120 active permits on 2026-12-25, and each checked against
+    # the Census geocoder's spelling of the same street: WY 1,398, CL 360,
+    # BL 263, PY 66, LP 62, EX 53, TR 36, SQ 20, HY 4. It does not use CI;
+    # its Circle is CL. A type missing from this map makes the matcher read
+    # the record as a longer street name and reject it (FV-2).
+    "PY": "PKWY",
+    "WY": "WAY",
+    "BL": "BLVD",
+    "CL": "CIR",
+    "LP": "LOOP",
+    "EX": "EXPY",
+    "TR": "TER",
+    "HY": "HWY",
 }
 
 # Spelled-out directionals → their abbreviation. Counties disagree here:
