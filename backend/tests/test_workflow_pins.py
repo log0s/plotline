@@ -194,7 +194,7 @@ def test_test_job_runs_whenever_a_deploy_that_needs_it_can() -> None:
     test_if = _job_if(text, "test")
     assert "&&" not in test_if
     gated = {job for job in _job_headers(text) if "test" in _job_needs(text, job)}
-    assert gated == {"deploy-api", "deploy-worker"}
+    assert gated == {"deploy-api", "deploy-worker", "deploy-titiler"}
     for job in gated:
         condition = _job_if(text, job)
         assert not _STATUS_FUNCTION.search(condition), job
@@ -208,6 +208,21 @@ def test_test_job_runs_whenever_a_deploy_that_needs_it_can() -> None:
     filters = _path_filters(text)
     assert "fly.toml" in filters["api"]
     assert "fly.worker.toml" in filters["worker"]
+    assert "fly.titiler.toml" in filters["titiler"]
+
+
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_every_deploy_job_needs_the_tests() -> None:
+    """DG-2: test_titiler_config.py guards fly.titiler.toml, and Titiler deployed without it."""
+    text = _DEPLOY.read_text()
+    deploy_jobs = {
+        job
+        for job, steps in _steps_by_job(text).items()
+        if any("flyctl deploy" in s for s in steps)
+    }
+    assert deploy_jobs == {"deploy-api", "deploy-worker", "deploy-titiler"}
+    for job in deploy_jobs:
+        assert _job_needs(text, job) == ["changes", "test"], job
 
 
 # ── Z7: what `changes` decides ───────────────────────────────────────────────

@@ -23,6 +23,15 @@ is settled by run #162 for the skip; a failed test has still not been seen in
 a real run. Item 3 stands. The red-run path, the manual run and the script
 gate's refusals have run only in tests.*
 
+*Later, same day: DG-2 is fixed (`fix(ci): gate the Titiler deploy on the
+tests`; committed, not pushed). `deploy-titiler` now needs `test`, and `test`
+runs when `titiler` is true. Where the text and the table below say `test`
+does not gate Titiler, that is no longer so: a failed test skips all three
+deploys. Tests: `test_every_deploy_job_needs_the_tests` fails with
+`deploy-titiler` needing only `changes`;
+`test_test_job_runs_whenever_a_deploy_that_needs_it_can` fails with either
+half removed. The owner accepted DG-1, DG-3, DG-6 and DG-7 the same day.*
+
 ## What is true now
 
 | # | Asked | State |
