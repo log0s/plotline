@@ -268,6 +268,26 @@ async def test_san_jose_permits_fans_out_across_resources() -> None:
     assert qs == {"200 SANTA CLARA"}
 
 
+@pytest.mark.asyncio
+async def test_san_jose_searches_a_numbered_street_as_the_feed_spells_it() -> None:
+    """CA-5: full text matches whole words, so "444 5" does not find
+    "444 S 5TH ST". Delete-the-fix: search for the bare street name again."""
+    adapter = SantaClaraAdapter()
+    location = "444 S 5TH ST  , SAN JOSE CA 95112-5644"
+    words = set(location.replace(",", " ").split())
+
+    async def full_text(
+        domain: str, resource_id: str, *, q: str, limit: int
+    ) -> list[dict[str, str]]:
+        return [{"gx_location": location}] if set(q.upper().split()) <= words else []
+
+    with patch("app.services.county_adapters.query_ckan_datastore", side_effect=full_text):
+        result = await adapter.fetch_permits("444", "5")
+
+    assert len(result.events) == len(adapter.PERMIT_RESOURCES)
+    assert result.queries_failed == 0
+
+
 # ── Adapter registry sanity ───────────────────────────────────────────────────
 
 

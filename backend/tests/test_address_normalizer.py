@@ -21,6 +21,7 @@ from app.services.address_normalizer import (
     is_address_match,
     match_records,
     normalize_address,
+    with_ordinal,
 )
 
 # ── normalize_address ─────────────────────────────────────────────────────────
@@ -356,6 +357,28 @@ def test_san_jose_street_types_match_the_census_spelling(parcel: str, record: st
 def test_an_unknown_street_type_is_not_another_types_match() -> None:
     assert not is_address_match("10 ALMADEN BLVD, SAN JOSE, CA", "10  ALMADEN WY  , SAN JOSE CA")
     assert not is_address_match("10 ALMADEN BLVD, SAN JOSE, CA", "10  ALMADEN CI  , SAN JOSE CA")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("1", "1ST"),
+        ("2", "2ND"),
+        ("3", "3RD"),
+        ("5", "5TH"),
+        ("11", "11TH"),
+        ("12", "12TH"),
+        ("13", "13TH"),
+        ("21", "21ST"),
+        ("33", "33RD"),
+        ("112", "112TH"),
+        ("SANTA CLARA", "SANTA CLARA"),
+        ("5TH", "5TH"),
+        ("", ""),
+    ],
+)
+def test_with_ordinal(name: str, expected: str) -> None:
+    assert with_ordinal(name) == expected
 
 
 def test_str_is_a_street() -> None:

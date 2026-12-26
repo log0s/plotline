@@ -114,6 +114,19 @@ def _strip_ordinal(token: str) -> str:
     return ordinal.group(1) if ordinal else token
 
 
+def with_ordinal(street_name: str) -> str:
+    """Put the ordinal ending back on a numbered street: 5 → 5TH, 21 → 21ST.
+
+    ``extract_search_terms`` drops it. A name that is not a number is
+    returned as it is.
+    """
+    if not street_name.isdecimal():
+        return street_name
+    if street_name[-2:] in {"11", "12", "13"}:
+        return f"{street_name}TH"
+    return street_name + {"1": "ST", "2": "ND", "3": "RD"}.get(street_name[-1], "TH")
+
+
 def _normalize_token(raw: str) -> str:
     token = SUFFIX_MAP.get(raw, raw)
     return _strip_ordinal(DIRECTIONAL_MAP.get(token, token))

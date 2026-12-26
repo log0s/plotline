@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from app.services.address_normalizer import with_ordinal
 from app.services.arcgis import ArcGISError, query_feature_service
 from app.services.ckan import CKANError, query_ckan_datastore
 from app.services.socrata import SocrataError, query_socrata
@@ -710,8 +711,11 @@ class SantaClaraAdapter(CountyAdapter):
         *,
         app_token: str | None = None,
     ) -> SourceFetchResult:
-        # CKAN full-text search across gx_location field
-        search_term = f"{street_number} {street_name}"
+        # ASSUMPTION: CKAN full text matches whole words, as PostgreSQL's
+        # does, so the bare "5" the other counties search for does not find
+        # "444 S 5TH ST". Read on 2026-12-26: q=5TH returned 71 active
+        # permits, and the five rows read were all on 5TH ST (CA-5).
+        search_term = f"{street_number} {with_ordinal(street_name)}"
 
         async def _query(resource_id: str, label: str) -> list[dict[str, Any]] | None:
             try:
