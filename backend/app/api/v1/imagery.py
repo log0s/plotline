@@ -155,6 +155,12 @@ def _bounded_preview_url(url: str) -> str:
     return urlunparse(parts._replace(query=urlencode(params, doseq=True)))
 
 
+_UNSIGNED_DETAIL = (
+    "This location has imagery, but it could not be prepared for viewing right now. "
+    "Please try again shortly."
+)
+
+
 @router.get(
     "/parcels/{parcel_id}/imagery",
     response_model=ImageryListResponse,
@@ -165,6 +171,7 @@ def _bounded_preview_url(url: str) -> str:
     ),
     responses={
         404: {"description": "Parcel not found"},
+        503: {"description": "The parcel has imagery, and none of it could be signed"},
     },
 )
 async def list_imagery(
@@ -234,20 +241,15 @@ async def list_imagery(
     signed_map: dict[str, str] = {
         u: r for u, r in zip(url_list, results, strict=False) if isinstance(r, str)
     }
-    unsignable = len(url_list) - len(signed_map)
-    if unsignable:
-        logger.warning(
-            "Dropping imagery whose URLs could not be signed",
-            extra={"parcel_id": str(parcel_id), "unsigned_urls": unsignable},
-        )
-
     snapshot_responses: list[ImagerySnapshotResponse] = []
+    withheld = 0
     for snap in snapshots:
         if snap.source in _NO_SIGN_SOURCES:
             signed_cog = snap.cog_url
             signed_extras: list[str] | None = snap.additional_cog_urls
         else:
             if snap.cog_url not in signed_map:
+                withheld += 1
                 continue
             signed_cog = signed_map[snap.cog_url]
             # A mosaic component that didn't sign is dropped from the group;
@@ -285,9 +287,23 @@ async def list_imagery(
             )
         )
 
+    # Leaving a row out is O1's decision. Saying nothing about it was not
+    # (NV-10): a list emptied by the signer read as a place with no imagery.
+    if withheld:
+        logger.warning(
+            "Withholding imagery whose URLs could not be signed",
+            extra={
+                "parcel_id": str(parcel_id),
+                "withheld": withheld,
+                "listed": len(snapshot_responses),
+            },
+        )
+    if withheld and not snapshot_responses:
+        raise HTTPException(status_code=503, detail=_UNSIGNED_DETAIL, headers={"Retry-After": "30"})
+
     response.headers["Cache-Control"] = "no-cache"
 
-    return ImageryListResponse(parcel_id=parcel_id, snapshots=snapshot_responses)
+    return ImageryListResponse(parcel_id=parcel_id, snapshots=snapshot_responses, withheld=withheld)
 
 
 # ── Snapshot cache ────────────────────────────────────────────────────────────

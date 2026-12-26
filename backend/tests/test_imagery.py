@@ -1264,6 +1264,65 @@ def test_list_imagery_omits_snapshots_it_cannot_sign(client: TestClient, db: Ses
     snapshots = resp.json()["snapshots"]
     assert [s["cog_url"] for s in snapshots] == [f"{good_url}?sig=ok"]
     assert _BLOB_URL not in resp.text
+    # NV-10. Delete-the-fix: stop counting the row that was left out.
+    assert resp.json()["withheld"] == 1
+
+
+async def _signer_down(url: str, **_kwargs: object) -> str:
+    raise httpx.RequestError("signer unreachable")
+
+
+def test_list_imagery_is_503_when_nothing_could_be_signed(client: TestClient, db: Session) -> None:
+    """NV-10: a parcel with imagery and a signer that is down is not a parcel
+    with no imagery. "Failed" and "zero" are different answers.
+
+    Delete-the-fix: remove the raise and this is a 200 with an empty list,
+    which the page reads as "No historical imagery found".
+    """
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Signer Down Rd")
+    _insert_snapshot(db, parcel_id, "naip", _BLOB_URL)
+
+    with patch("app.api.v1.imagery.stac_service.sign_pc_url", side_effect=_signer_down):
+        resp = client.get(f"/api/v1/parcels/{parcel_id}/imagery")
+
+    assert resp.status_code == 503
+    assert "try again" in resp.json()["detail"].lower()
+    assert _BLOB_URL not in resp.text
+
+
+def test_list_imagery_serves_what_needs_no_signature_and_counts_the_rest(
+    client: TestClient, db: Session
+) -> None:
+    """Topo sheets are public files. A dead signer withholds the aerial and
+    still lists the sheet, with the count."""
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Mixed Ave")
+    _insert_snapshot(db, parcel_id, "naip", _BLOB_URL)
+    topo_url = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/HistoricalTopo/x.tif"
+    _insert_topo_snapshot(db, parcel_id, topo_url)
+
+    with patch("app.api.v1.imagery.stac_service.sign_pc_url", side_effect=_signer_down):
+        resp = client.get(f"/api/v1/parcels/{parcel_id}/imagery")
+
+    assert resp.status_code == 200
+    assert [s["source"] for s in resp.json()["snapshots"]] == ["usgs_topo"]
+    assert resp.json()["withheld"] == 1
+
+
+def test_list_imagery_withholds_nothing_when_everything_signs(
+    client: TestClient, db: Session
+) -> None:
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Fine St")
+    _insert_snapshot(db, parcel_id, "naip", _BLOB_URL)
+
+    with patch("app.api.v1.imagery.stac_service.sign_pc_url", new_callable=AsyncMock) as sign:
+        sign.side_effect = lambda url, **_kwargs: f"{url}?sig=ok"
+        resp = client.get(f"/api/v1/parcels/{parcel_id}/imagery")
+
+    assert resp.status_code == 200
+    assert resp.json()["withheld"] == 0
 
 
 # ── Stranded-work janitor ────────────────────────────────────────────────────

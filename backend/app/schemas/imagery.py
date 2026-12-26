@@ -74,3 +74,7 @@ class ImageryListResponse(BaseModel):
 
     parcel_id: uuid.UUID
     snapshots: list[ImagerySnapshotResponse]
+    # Rows the parcel serves that are missing from `snapshots` because their
+    # URLs could not be signed for this response. When every row is withheld
+    # the list answers 503 instead (STATUS.md NV-10).
+    withheld: int = 0
