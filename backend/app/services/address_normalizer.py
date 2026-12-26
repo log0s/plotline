@@ -187,6 +187,140 @@ def house_number(address: str) -> str | None:
     return tokens[0]
 
 
+# The fifty states and DC, as _clean_tokens leaves them.
+STATE_CODES = {
+    "ALABAMA": "AL",
+    "ALASKA": "AK",
+    "ARIZONA": "AZ",
+    "ARKANSAS": "AR",
+    "CALIFORNIA": "CA",
+    "COLORADO": "CO",
+    "CONNECTICUT": "CT",
+    "DELAWARE": "DE",
+    "DISTRICT OF COLUMBIA": "DC",
+    "FLORIDA": "FL",
+    "GEORGIA": "GA",
+    "HAWAII": "HI",
+    "IDAHO": "ID",
+    "ILLINOIS": "IL",
+    "INDIANA": "IN",
+    "IOWA": "IA",
+    "KANSAS": "KS",
+    "KENTUCKY": "KY",
+    "LOUISIANA": "LA",
+    "MAINE": "ME",
+    "MARYLAND": "MD",
+    "MASSACHUSETTS": "MA",
+    "MICHIGAN": "MI",
+    "MINNESOTA": "MN",
+    "MISSISSIPPI": "MS",
+    "MISSOURI": "MO",
+    "MONTANA": "MT",
+    "NEBRASKA": "NE",
+    "NEVADA": "NV",
+    "NEW HAMPSHIRE": "NH",
+    "NEW JERSEY": "NJ",
+    "NEW MEXICO": "NM",
+    "NEW YORK": "NY",
+    "NORTH CAROLINA": "NC",
+    "NORTH DAKOTA": "ND",
+    "OHIO": "OH",
+    "OKLAHOMA": "OK",
+    "OREGON": "OR",
+    "PENNSYLVANIA": "PA",
+    "RHODE ISLAND": "RI",
+    "SOUTH CAROLINA": "SC",
+    "SOUTH DAKOTA": "SD",
+    "TENNESSEE": "TN",
+    "TEXAS": "TX",
+    "UTAH": "UT",
+    "VERMONT": "VT",
+    "VIRGINIA": "VA",
+    "WASHINGTON": "WA",
+    "WEST VIRGINIA": "WV",
+    "WISCONSIN": "WI",
+    "WYOMING": "WY",
+}
+
+_ZIP_RE = re.compile(r"^\d{5}(?:-\d{4})?$")
+
+
+def _is_direction(word: str) -> bool:
+    return DIRECTIONAL_MAP.get(word, word) in DIRECTION_ABBREVIATIONS
+
+
+def _is_street_type(word: str) -> bool:
+    return SUFFIX_MAP.get(word, word) in STREET_SUFFIXES
+
+
+def _is_street_word(word: str) -> bool:
+    return _is_direction(word) or _is_street_type(word)
+
+
+def state_name_width(words: Sequence[str]) -> int:
+    """How many trailing words spell a state's name: 2 for ``... NEW YORK``, else 0."""
+    return next(
+        (width for width in (3, 2, 1) if " ".join(words[-width:]) in STATE_CODES),
+        0,
+    )
+
+
+def _ends_in_state(words: list[str]) -> bool:
+    """Whether the words after a house number end in a state, not in the street.
+
+    A state's name is also a street's: ``1600 Pennsylvania`` and ``500 East
+    Washington`` name no state, so a name counts only with another word
+    before it. Three codes are street words too, NE, CT and WY, and the
+    Census read the ``ne`` of ``4321 12th Pl ne`` as Nebraska (SP-3). Such a
+    code never counts by itself; ``Dodge St Omaha NE`` names its place by
+    the city (``_has_city_after_street``).
+    """
+    width = state_name_width(words)
+    if width and not all(_is_direction(word) for word in words[:-width]):
+        return True
+    return len(words) > 1 and words[-1] in STATE_CODES.values() and not _is_street_word(words[-1])
+
+
+def _has_city_after_street(words: list[str]) -> bool:
+    """Whether a word follows the street's type that is not the street's own.
+
+    ``Decatur St Denver`` has one. ``12th Pl NE`` and ``Main St B2`` do not: a
+    direction and a unit belong to the street. A type that opens the name is
+    part of it (``St Charles Ave``, ``Avenue A``), so a name word has to come
+    first.
+    """
+    return any(
+        _is_street_type(word)
+        and not all(_is_street_word(before) for before in words[:i])
+        and any(later.isalpha() and not _is_street_word(later) for later in words[i + 1 :])
+        for i, word in enumerate(words)
+    )
+
+
+def has_city_state_or_zip(address: str) -> bool:
+    """Whether an address says where its street is.
+
+    ``1535 fillmore str`` does not, and the Census geocoder answers such a
+    line with the same street in some other place (SP-3). Any one of the
+    three is enough: a ZIP after the first word, a word after a comma, a
+    state at the end, or a city after the street's type. A unit after a
+    comma is not a place.
+
+    It reads text, so it is wrong at the edges, both ways. ``100 Broadway
+    Denver`` reads as a street alone, because nothing ends the street's name.
+    ``500 Mount Washington`` reads as a street in Washington. The first is
+    asked for a state or a ZIP; the second goes to the Census as every
+    address did before this rule.
+    """
+    tokens = _clean_tokens(address)
+    street = _clean_tokens(_street_line(address))
+    if any(_ZIP_RE.match(token) for token in tokens[1:]):
+        return True
+    if any(any(c.isalpha() for c in token) for token in tokens[len(street) :]):
+        return True
+    return _ends_in_state(street[1:]) or _has_city_after_street(street[1:])
+
+
 def city_from_address(address: str) -> str | None:
     """The city component of a geocoded address, or None if there isn't one.
 

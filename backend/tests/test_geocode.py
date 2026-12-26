@@ -276,7 +276,7 @@ def test_geocode_refuses_coordinates_the_backend_did_not_serve(client: TestClien
     ):
         response = client.post(
             "/api/v1/geocode",
-            json={"address": "zzzz not an address", "lat": -33.86, "lon": 151.21},
+            json={"address": "zzzz not an address, Nowhere, CO", "lat": -33.86, "lon": 151.21},
         )
 
     assert response.status_code == 422
@@ -324,11 +324,80 @@ def test_geocode_refuses_coordinates_when_redis_is_down(client: TestClient) -> N
     ):
         response = client.post(
             "/api/v1/geocode",
-            json={"address": "zzzz not an address", "lat": 40.55, "lon": -105.06},
+            json={"address": "zzzz not an address, Nowhere, CO", "lat": 40.55, "lon": -105.06},
         )
 
     assert response.status_code == 422
     rev.assert_not_called()
+
+
+def test_a_typed_address_with_no_place_is_not_sent_to_the_census(client: TestClient) -> None:
+    """``4321 12th Pl ne`` went to the Census as typed and was stored in
+    Omaha (SP-3). The refusal says what is missing."""
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ) as forward,
+        patch("app.api.v1.geocode.parcels_service.get_or_create_parcel") as create,
+    ):
+        response = client.post("/api/v1/geocode", json={"address": "4321 12th Pl ne"})
+
+    assert response.status_code == 422
+    assert "needs a city and state, or a ZIP code" in response.json()["detail"]
+    forward.assert_not_called()
+    create.assert_not_called()
+
+
+def test_a_picked_suggestion_is_asked_for_by_its_own_address(client: TestClient) -> None:
+    """The explore page still sends the typed text with a picked suggestion's
+    coordinates (SP-1). The pick is not refused: the Census is asked for the
+    address this backend served with those coordinates."""
+    mock_parcel, _ = make_mock_parcel(is_new=True)
+    served = "4321 12th Place Northeast, Washington, District of Columbia 20017"
+
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ) as forward,
+        patch("app.api.v1.geocode._served_name_for", return_value=served),
+        patch(
+            "app.api.v1.geocode.parcels_service.get_or_create_parcel",
+            return_value=(mock_parcel, True),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.get_or_create_timeline_request",
+            return_value=(_mock_timeline_request(), False),
+        ),
+        patch("app.api.v1.geocode.imagery_service.maybe_refetch_for_backfill", return_value=None),
+    ):
+        response = client.post(
+            "/api/v1/geocode", json={"address": "4321 12", "lat": 38.94, "lon": -76.99}
+        )
+
+    assert response.status_code == 200
+    assert forward.call_args.kwargs["address"] == served
+
+
+def test_a_typed_address_with_no_place_and_unserved_coordinates_is_refused(
+    client: TestClient,
+) -> None:
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address", new_callable=AsyncMock
+        ) as forward,
+        patch("app.api.v1.geocode._served_name_for", return_value=None),
+    ):
+        response = client.post(
+            "/api/v1/geocode", json={"address": "4321 12", "lat": 38.94, "lon": -76.99}
+        )
+
+    assert response.status_code == 422
+    assert "needs a city and state, or a ZIP code" in response.json()["detail"]
+    forward.assert_not_called()
 
 
 def test_served_coordinates_round_trip() -> None:
@@ -1069,7 +1138,9 @@ def test_geocode_endpoint_html_200_returns_502(client: TestClient) -> None:
                 200, text=_MAINTENANCE_HTML, headers={"content-type": "text/html"}
             )
         )
-        response = client.post("/api/v1/geocode", json={"address": "1600 Pennsylvania Ave NW"})
+        response = client.post(
+            "/api/v1/geocode", json={"address": "1600 Pennsylvania Ave NW, Washington DC"}
+        )
 
     assert response.status_code == 502
 
@@ -1089,7 +1160,9 @@ def test_geocode_endpoint_missing_coordinates_returns_502(client: TestClient) ->
         respx.get(settings.census_geocoder_url).mock(
             return_value=httpx.Response(200, json=mock_response)
         )
-        response = client.post("/api/v1/geocode", json={"address": "1600 Pennsylvania Ave NW"})
+        response = client.post(
+            "/api/v1/geocode", json={"address": "1600 Pennsylvania Ave NW, Washington DC"}
+        )
 
     assert response.status_code == 502
 

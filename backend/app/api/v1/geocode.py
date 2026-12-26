@@ -25,6 +25,7 @@ from app.schemas.geocode import (
 from app.services import geocoder as geocoder_service
 from app.services import imagery as imagery_service
 from app.services import parcels as parcels_service
+from app.services.address_normalizer import has_city_state_or_zip
 from app.services.admission import REFUSED_DETAIL, AdmissionRefused
 
 logger = logging.getLogger(__name__)
@@ -210,6 +211,12 @@ async def autocomplete(
     return results
 
 
+_NO_PLACE = (
+    "This address needs a city and state, or a ZIP code, before it can be placed. "
+    "For example: 1437 Bannock St, Denver, CO 80202."
+)
+
+
 def _served_name_for(lat: float, lon: float) -> str | None:
     """Display name autocomplete served with this pair; None if it never did
     or Redis cannot say (closed: unverifiable coordinates are not used)."""
@@ -230,7 +237,10 @@ def _served_name_for(lat: float, lon: float) -> str | None:
         "existing parcels of the same address within 50 m, and returns the parcel record."
     ),
     responses={
-        422: {"description": "Address could not be geocoded or validation failed"},
+        422: {
+            "description": "Address could not be geocoded, names no city, state or ZIP, "
+            "or validation failed"
+        },
         429: {"description": "Rate limit exceeded"},
         502: {"description": "Upstream Census Geocoder API is unavailable"},
         503: {"description": "New searches paused (kill switch or queue at capacity)"},
@@ -247,6 +257,23 @@ async def geocode_address(
     """Geocode an address and persist the result."""
     logger.info("Geocode request received", extra={"address": body.address})
 
+    # A street with no city, state or ZIP is not sent to the Census as it
+    # stands: the Census answers with the same street in some other place,
+    # and that place was stored (SP-3). A suggestion this backend served
+    # names the place, so its address is asked for in the typed text's stead.
+    census_address = body.address
+    if not has_city_state_or_zip(body.address):
+        served_name = None
+        if body.lat is not None and body.lon is not None:
+            served_name = await run_in_threadpool(_served_name_for, body.lat, body.lon)
+        if served_name is None:
+            logger.warning(
+                "Refusing an address with no city, state or ZIP",
+                extra={"address": body.address},
+            )
+            raise HTTPException(status_code=422, detail=_NO_PLACE)
+        census_address = served_name
+
     # 1. Geocode — always try forward geocoding first for accurate
     #    house-level coordinates.  When the frontend supplies coords from
     #    autocomplete (Photon), those are often street-level only, so we
@@ -258,7 +285,7 @@ async def geocode_address(
         if body.lat is not None and body.lon is not None:
             try:
                 geocode_result = await geocoder_service.geocode_address(
-                    address=body.address,
+                    address=census_address,
                     settings=settings,
                 )
             except (
@@ -288,7 +315,7 @@ async def geocode_address(
                 )
         else:
             geocode_result = await geocoder_service.geocode_address(
-                address=body.address,
+                address=census_address,
                 settings=settings,
             )
     except geocoder_service.GeocoderUnavailableError as exc:

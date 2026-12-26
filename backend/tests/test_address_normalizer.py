@@ -17,6 +17,7 @@ import pytest
 from app.services.address_normalizer import (
     extra_directions,
     extract_search_terms,
+    has_city_state_or_zip,
     house_number,
     is_address_match,
     match_records,
@@ -613,3 +614,71 @@ def test_city_from_address(raw: str, expected: str | None) -> None:
 )
 def test_house_number(address: str, expected: str | None) -> None:
     assert house_number(address) == expected
+
+
+# ── has_city_state_or_zip (SP-3) ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        # The landing page's chips, the seed addresses, a Photon name
+        "1600 Pennsylvania Ave NW, Washington, DC 20500",
+        "1437 Bannock St, Denver, CO 80202",
+        "4321 12th Place Northeast, Washington, District of Columbia 20017",
+        # A comma and a word: a city, or a state
+        "1 world trade center, ny ny",
+        "3602 Decatur St, Denver",
+        # A ZIP alone
+        "1535 fillmore st 80206",
+        "524 Whittier St NW 20012-2746",
+        # A state at the end, with no comma
+        "1600 Pennsylvania Ave NW Washington DC",
+        "350 5th Ave New York NY",
+        "100 Broadway New York",
+        "123 Main St Denver Colorado",
+        # A city after the street's type, with or without NE, CT or WY
+        "3602 Decatur St Denver",
+        "4321 Dodge St Omaha NE",
+        "123 Main St Hartford CT",
+        "200 W 24th St Cheyenne WY",
+        "100 N St Charles Ave New Orleans",
+    ],
+)
+def test_an_address_that_says_where_it_is(address: str) -> None:
+    assert has_city_state_or_zip(address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        # Production's fragments, by shape (SP-2, SP-3)
+        "4321 12",
+        "1535 fillmore str",
+        "3602 decatur",
+        "524 Whittier",
+        # The Census read this "ne" as Nebraska and stored the parcel in Omaha
+        "4321 12th Pl ne",
+        "123 Oak Hill Ct",
+        "500 Court Pl NE",
+        # A street named for a state
+        "1600 Pennsylvania",
+        "500 East Washington",
+        "100 New York",
+        "742 West Virginia",
+        # A type that opens the street's name, and a type inside it
+        "100 St Charles Ave",
+        "100 N St Charles Ave",
+        "12 Avenue A",
+        "1200 Court Pl",
+        # A ZIP-shaped house number, a unit with or without a comma
+        "12345 Main St",
+        "12 Main St B2",
+        "12 Main St, Apt 4",
+        "12 Main St, #4",
+        # Read as a street alone: nothing ends the street's name
+        "100 Broadway Denver",
+    ],
+)
+def test_a_street_alone_does_not_say_where_it_is(address: str) -> None:
+    assert not has_city_state_or_zip(address)
