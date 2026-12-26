@@ -28,7 +28,7 @@ from app.services import year_ledger
 from app.services.address_normalizer import (
     city_from_address,
     extract_search_terms,
-    is_address_match,
+    match_records,
 )
 from app.services.census import (
     ACS5_YEARS,
@@ -1430,13 +1430,24 @@ async def _fetch_and_persist_property(
 
     all_events = [*sales.events, *permits.events]
 
-    # Filter by fuzzy address match — the LIKE queries are deliberately
-    # broad, so records for other properties must be rejected here.
-    matched_events = []
-    for event in all_events:
-        if event.situs_address and not is_address_match(normalized_address, event.situs_address):
-            continue
-        matched_events.append(event)
+    # The LIKE queries are deliberately broad, so records for other
+    # properties are rejected here. The whole answer is judged together,
+    # because picking between two directions of one street needs both.
+    matches = match_records(
+        normalized_address,
+        [event.situs_address or None for event in all_events],
+        implied_directions=adapter.implied_directions,
+    )
+    matched_events = [event for event, keep in zip(all_events, matches.keep, strict=True) if keep]
+    if matches.undecided:
+        logger.warning(
+            "Property records withheld: direction undecided",
+            extra={
+                "county": county,
+                "parcel_id": str(parcel_id),
+                "directions": sorted(matches.undecided),
+            },
+        )
 
     logger.info(
         "Property events filtered",

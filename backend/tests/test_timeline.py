@@ -981,6 +981,7 @@ async def test_fetch_property_no_search_terms_marks_failed() -> None:
 
     mock_task_row = MagicMock()
     mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
 
     mock_db = MagicMock()
     mock_db.__enter__ = MagicMock(return_value=mock_db)
@@ -1143,6 +1144,7 @@ async def test_fetch_property_filters_other_addresses() -> None:
     no_situs = make_event("ssl-3", "")
 
     mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(
             events=[matching, wrong_number, no_situs],
@@ -1190,6 +1192,7 @@ async def test_fetch_property_all_queries_failed_marks_task_failed() -> None:
     from app.tasks.timeline import _fetch_property
 
     mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(queries_attempted=1, queries_failed=1)
     )
@@ -1229,6 +1232,7 @@ async def test_fetch_property_zero_rows_marks_task_complete() -> None:
     from app.tasks.timeline import _fetch_property
 
     mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
     mock_adapter.fetch_sales = AsyncMock(return_value=SourceFetchResult(queries_attempted=1))
     mock_adapter.fetch_permits = AsyncMock(return_value=SourceFetchResult(queries_attempted=2))
 
@@ -1321,6 +1325,58 @@ async def test_fetch_property_partial_failure_keeps_records_and_marks_partial() 
 
 
 @pytest.mark.asyncio
+async def test_fetch_property_never_saves_both_directions_of_one_street() -> None:
+    """NV-02, through the task: 1600 BROADWAY saved a permit for 1600 S BROADWAY.
+
+    The real Denver adapter and the real matcher. Delete-the-fix: go back to
+    judging each record alone with ``is_address_match`` and ``permit-south``
+    is saved too.
+    """
+    from app.services.county_adapters import DenverAdapter
+    from app.tasks.timeline import _fetch_property
+
+    async def fake_query(url: str, **kwargs: object) -> list[dict[str, object]]:
+        if url == DenverAdapter.COMMERCIAL_PERMITS_URL:
+            return [
+                {
+                    "ADDRESS": "1600 N Broadway 470",
+                    "CLASS": "Building",
+                    "PERMIT_NUM": "permit-north",
+                },
+                {"ADDRESS": "1600 S Broadway", "CLASS": "Building", "PERMIT_NUM": "permit-south"},
+            ]
+        return [{"ADDRESS": "1600 BROADWAY", "CLASS": "Building", "PERMIT_NUM": "permit-bare"}]
+
+    mock_db = MagicMock()
+    mock_db.__enter__ = MagicMock(return_value=mock_db)
+    mock_db.__exit__ = MagicMock(return_value=False)
+    mock_db.execute.return_value.scalars.return_value.first.return_value = MagicMock()
+
+    with (
+        patch("app.db.SessionLocal", return_value=mock_db),
+        patch("app.services.county_adapters.query_feature_service", side_effect=fake_query),
+        patch("app.tasks.timeline.property_events_service.upsert_property_event") as mock_upsert,
+        patch(
+            "app.tasks.timeline.property_events_service.count_property_events",
+            return_value=2,
+        ),
+        patch("app.tasks.timeline.imagery_service.update_request_task") as mock_update,
+    ):
+        await _fetch_property(
+            uuid.uuid4(),
+            uuid.uuid4(),
+            "Denver",
+            "08",
+            "1600 BROADWAY, DENVER, CO, 80202",
+        )
+
+    saved = sorted(c.kwargs["source_record_id"] for c in mock_upsert.call_args_list)
+    assert saved == ["permit-bare", "permit-north"]
+    counts = mock_update.call_args_list[-1].kwargs["counts"]
+    assert (counts.rows_returned, counts.rows_matched) == (3, 2)
+
+
+@pytest.mark.asyncio
 async def test_fetch_property_records_the_address_matcher_split() -> None:
     """Z4: rows returned and rows kept are both on the task row.
 
@@ -1355,6 +1411,7 @@ async def test_fetch_property_records_the_address_matcher_split() -> None:
     )
 
     mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
     mock_adapter.fetch_sales = AsyncMock(
         return_value=SourceFetchResult(events=[rejected], queries_attempted=1)
     )

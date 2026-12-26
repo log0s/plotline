@@ -187,6 +187,12 @@ class CountyAdapter(ABC):
         """
         return True
 
+    # Directions this county writes on an address and the Census leaves off.
+    # Empty means "not known", and ``match_records`` then keeps one extra
+    # direction and none of two. Fill it only with evidence of both halves:
+    # that the Census drops these, and that it keeps the opposite ones.
+    implied_directions: frozenset[str] = frozenset()
+
     @abstractmethod
     async def fetch_sales(
         self,
@@ -224,6 +230,19 @@ class DenverAdapter(CountyAdapter):
     _ARCGIS_BASE = "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services"
     RESIDENTIAL_PERMITS_URL = f"{_ARCGIS_BASE}/ODC_DEV_RESIDENTIALCONSTPERMIT_P/FeatureServer/316"
     COMMERCIAL_PERMITS_URL = f"{_ARCGIS_BASE}/ODC_DEV_COMMERCIALCONSTPERMIT_P/FeatureServer/317"
+
+    # Denver writes N and E on its addresses; the Census leaves them off and
+    # keeps S and W. So a parcel address with no direction is the north or
+    # east one, and a permit for the S or W street of the same name is
+    # another place (NV-02, STATUS.md).
+    #
+    # ASSUMPTION, read from the Census geocoder on 2026-12-25: it answered
+    # "1600 N Broadway", "1500 N Pearl St" and "1437 N Bannock St" with no
+    # direction, "8340 E Northfield Blvd" likewise, and kept the S on
+    # "1600 S Broadway" and "1500 S Pearl St". If the Census ever drops an S
+    # or a W here, that parcel's permits are all rejected: the task shows it
+    # as rows returned and none matched. W was not sampled.
+    implied_directions = frozenset({"N", "E"})
 
     @property
     def county_name(self) -> str:

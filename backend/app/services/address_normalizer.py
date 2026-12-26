@@ -8,6 +8,7 @@ and to extract search terms for Socrata LIKE queries.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 # Standard USPS suffix abbreviations
@@ -244,6 +245,27 @@ def _match_record(parcel: _Street, record_address: str) -> _Street | None:
     return None
 
 
+def extra_directions(parcel_address: str, record_address: str) -> frozenset[str] | None:
+    """The directions a matching record carries that the parcel's address lacks.
+
+    ``None`` when the record is not the parcel's street. An empty set is a
+    match with nothing extra. ``1600 BROADWAY`` against ``1600 N BROADWAY``
+    gives ``{"N"}``: a match, and a direction someone has to vouch for, which
+    is what ``match_records`` does.
+    """
+    parcel = _parse_street(parcel_address)
+    if parcel is None:
+        return None
+    record = _match_record(parcel, record_address)
+    if record is None:
+        return None
+    if parcel.suffix and record.suffix and parcel.suffix != record.suffix:
+        return None
+    if not (parcel.directions <= record.directions or record.directions <= parcel.directions):
+        return None
+    return record.directions - parcel.directions
+
+
 def is_address_match(parcel_address: str, record_address: str) -> bool:
     """Check if a record's address refers to the parcel's street address.
 
@@ -265,13 +287,66 @@ def is_address_match(parcel_address: str, record_address: str) -> bool:
       ST`` is not ``100 S MAIN ST``. One side leaving a direction out
       passes, because the Census drops directions that county records keep
       (``1437 BANNOCK ST`` is Denver's ``1437 N BANNOCK ST``).
+
+    This judges one record alone, so ``1600 BROADWAY`` matches both
+    ``1600 N BROADWAY`` and ``1600 S BROADWAY``. Choosing between them
+    takes the whole answer: use ``match_records`` for a set of records.
     """
-    parcel = _parse_street(parcel_address)
-    if parcel is None:
-        return False
-    record = _match_record(parcel, record_address)
-    if record is None:
-        return False
-    if parcel.suffix and record.suffix and parcel.suffix != record.suffix:
-        return False
-    return parcel.directions <= record.directions or record.directions <= parcel.directions
+    return extra_directions(parcel_address, record_address) is not None
+
+
+@dataclass(frozen=True)
+class RecordMatches:
+    """Which records of one county answer belong to the parcel.
+
+    ``undecided`` holds the directions that were withheld because nothing
+    said which one is the parcel's. It is empty whenever a choice was made.
+    """
+
+    keep: list[bool]
+    undecided: frozenset[str]
+
+
+def match_records(
+    parcel_address: str,
+    record_addresses: Sequence[str | None],
+    *,
+    implied_directions: frozenset[str] = frozenset(),
+) -> RecordMatches:
+    """Match a set of records to the parcel, never keeping two directions of one street.
+
+    A record whose direction the parcel's address lacks matches one at a
+    time, and so do its opposites: ``1600 BROADWAY`` took Denver's 97
+    permits for ``1600 N BROADWAY`` and one for ``1600 S BROADWAY``, four
+    kilometres south (NV-02). The owner's rule (2026-12-24): never keep both
+    directions of one street. What picks:
+
+    1. A record with no extra direction is always kept.
+    2. If the county says which directions the Census leaves off its
+       addresses (``implied_directions``), those are kept and every other
+       extra direction is dropped. This also drops a wrong direction that
+       arrives alone, as ``1500 S PEARL ST`` did for ``1500 PEARL ST``.
+    3. With no such knowledge, one extra direction in the whole set is kept:
+       the county writes a direction the Census dropped, and nothing
+       contradicts it.
+    4. With no such knowledge and two or more, none is kept. Nothing here
+       can say which is the parcel's, and keeping both is what the rule
+       forbids. They are reported in ``undecided``.
+
+    A record with no address is kept, as before: there is nothing to judge.
+    """
+    extras = [
+        frozenset[str]() if address is None else extra_directions(parcel_address, address)
+        for address in record_addresses
+    ]
+    seen = {extra for extra in extras if extra}
+    undecided = frozenset[str]()
+    if implied_directions:
+        allowed = {extra for extra in seen if extra <= implied_directions}
+    elif len(seen) <= 1:
+        allowed = seen
+    else:
+        allowed = set()
+        undecided = frozenset().union(*seen)
+    keep = [extra is not None and (not extra or extra in allowed) for extra in extras]
+    return RecordMatches(keep=keep, undecided=undecided)

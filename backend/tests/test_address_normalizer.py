@@ -15,8 +15,10 @@ from __future__ import annotations
 import pytest
 
 from app.services.address_normalizer import (
+    extra_directions,
     extract_search_terms,
     is_address_match,
+    match_records,
     normalize_address,
 )
 
@@ -312,6 +314,90 @@ def test_a_different_street_name_word_is_rejected(parcel: str, record: str, why:
 )
 def test_real_record_shapes_still_match(parcel: str, record: str, why: str) -> None:
     assert is_address_match(parcel, record), why
+
+
+# ── match_records: never both directions of one street (NV-02) ───────────────
+#
+# Delete-the-fix: make ``match_records`` keep every record that matches alone
+# (``keep = [extra is not None for extra in extras]``) and the S BROADWAY,
+# S PEARL and two-direction tests below all fail.
+
+_DENVER = frozenset({"N", "E"})
+
+
+def test_extra_directions_names_what_the_parcel_lacks() -> None:
+    assert extra_directions("1600 BROADWAY", "1600 N Broadway 470") == {"N"}
+    assert extra_directions("1600 BROADWAY", "1600 BROADWAY") == frozenset()
+    assert extra_directions("4800 N TELLURIDE ST", "4800 TELLURIDE") == frozenset()
+    assert extra_directions("1300 4TH ST", "1300 4TH ST SE") == {"SE"}
+    assert extra_directions("100 N MAIN ST", "100 S MAIN ST") is None
+    assert extra_directions("1600 BROADWAY", "1600 GLENARM PL") is None
+
+
+def test_denver_keeps_north_broadway_and_drops_south() -> None:
+    """The local parcel: 97 permits at 1600 N BROADWAY, one at 1600 S BROADWAY."""
+    records = ["1600 N Broadway", "1600 S Broadway", "1600 BROADWAY", "1600 N BROADWAY 470"]
+
+    result = match_records("1600 BROADWAY, DENVER, CO, 80202", records, implied_directions=_DENVER)
+
+    assert result.keep == [True, False, True, True]
+    assert result.undecided == frozenset()
+
+
+def test_denver_keeps_the_direction_the_census_dropped() -> None:
+    bannock = match_records(
+        "1437 BANNOCK ST, DENVER, CO, 80202",
+        ["1437 N Bannock St", "1437 N BANNOCK ST 484"],
+        implied_directions=_DENVER,
+    )
+    northfield = match_records(
+        "8340 NORTHFIELD BLVD, DENVER, CO, 80238",
+        ["8340 E Northfield Blvd 1670 Unit"],
+        implied_directions=_DENVER,
+    )
+
+    assert bannock.keep == [True, True]
+    assert northfield.keep == [True]
+
+
+def test_denver_drops_a_south_record_that_arrives_alone() -> None:
+    """The other local wrong row: 1500 PEARL ST is at Colfax, and its one
+    stored permit is for 1500 S PEARL ST, five kilometres south."""
+    result = match_records(
+        "1500 PEARL ST, DENVER, CO, 80203", ["1500 S PEARL ST 100"], implied_directions=_DENVER
+    )
+
+    assert result.keep == [False]
+
+
+def test_one_extra_direction_is_kept_where_the_county_is_not_known() -> None:
+    result = match_records("100 MAIN ST", ["100 N MAIN ST", "100 MAIN ST", "100 N MAIN ST 2"])
+
+    assert result.keep == [True, True, True]
+    assert result.undecided == frozenset()
+
+
+def test_two_extra_directions_keep_neither_where_the_county_is_not_known() -> None:
+    """Cannot decide: both are withheld and named, and the bare record stays."""
+    records = ["100 N MAIN ST", "100 S MAIN ST", "100 MAIN ST", "100 OAK ST"]
+
+    result = match_records("100 MAIN ST", records)
+
+    assert result.keep == [False, False, True, False]
+    assert result.undecided == {"N", "S"}
+
+
+def test_a_parcel_with_its_own_direction_needs_no_choice() -> None:
+    records = ["4800 N TELLURIDE ST", "4800 TELLURIDE", "4800 S TELLURIDE ST"]
+
+    for implied in (_DENVER, frozenset[str]()):
+        result = match_records("4800 N TELLURIDE ST", records, implied_directions=implied)
+        assert result.keep == [True, True, False]
+        assert result.undecided == frozenset()
+
+
+def test_a_record_with_no_address_is_kept() -> None:
+    assert match_records("100 MAIN ST", [None, "100 OAK ST"]).keep == [True, False]
 
 
 # ── extract_search_terms ──────────────────────────────────────────────────────

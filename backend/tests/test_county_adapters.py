@@ -187,6 +187,15 @@ async def test_san_jose_permits_fans_out_across_resources() -> None:
 # ── Adapter registry sanity ───────────────────────────────────────────────────
 
 
+def test_only_denver_says_which_directions_the_census_drops() -> None:
+    """NV-02: the claim is evidence-bound, so adding a county here is a decision."""
+    from app.services.county_adapters import COUNTY_ADAPTERS
+
+    implied = {a.county_name: a.implied_directions for a in COUNTY_ADAPTERS.values()}
+    assert implied.pop("Denver") == {"N", "E"}
+    assert set(implied.values()) == {frozenset()}
+
+
 def test_adapter_registry_strips_county_suffix_and_lowercases() -> None:
     assert isinstance(get_adapter_for_county("Denver County", "08"), DenverAdapter)
     assert isinstance(get_adapter_for_county("denver", "08"), DenverAdapter)
