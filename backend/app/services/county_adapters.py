@@ -618,7 +618,11 @@ class DCAdapter(CountyAdapter):
             sale_price=None,
             permit_type=raw_type,
             permit_description=desc_of_work or None,
-            permit_valuation=fees,
+            # FEES_PAID is what the applicant paid the District, not what the
+            # work is worth. It was stored here and shown as "Valuation"
+            # (NV-21). DC publishes no valuation; the fee stays in the
+            # description, named as a fee, and in raw_data.
+            permit_valuation=None,
             description=" ".join(parts),
             source="dc_permits",
             source_record_id=row.get("PERMIT_ID") or "",

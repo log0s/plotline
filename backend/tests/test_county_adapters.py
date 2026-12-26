@@ -135,6 +135,26 @@ async def test_dc_sales_asks_for_priced_rows_newest_first_under_a_cap_that_fits(
     assert 245 < kwargs["result_record_count"] <= 2000
 
 
+def test_dc_permit_fee_is_not_a_valuation() -> None:
+    """NV-21: FEES_PAID was stored as the permit's value and shown as "Valuation".
+
+    Delete-the-fix: store ``fees`` in ``permit_valuation`` again and the
+    first assertion fails.
+    """
+    event = DCAdapter()._parse_permit(
+        {
+            "PERMIT_ID": "B2301234",
+            "PERMIT_TYPE_NAME": "CONSTRUCTION",
+            "FULL_ADDRESS": "1300 4TH ST SE, WASHINGTON, DC 20003",
+            "FEES_PAID": 78338,
+        }
+    )
+
+    assert event.permit_valuation is None
+    assert "($78,338 fees)" in event.description
+    assert event.raw_data["FEES_PAID"] == 78338
+
+
 # ── Adams adapter ─────────────────────────────────────────────────────────────
 
 

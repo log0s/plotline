@@ -8,10 +8,18 @@ interface EventDetailProps {
   onClose: () => void;
 }
 
+// DC rows stored before NV-21 carry the permit fee in permit_valuation. The
+// adapter no longer writes it, but a stored row keeps it until production's
+// UPDATE has run, so the page must not call it a valuation either.
+const FEE_STORED_AS_VALUATION = new Set(["dc_permits"]);
+
 export function EventDetail({ event, onClose }: EventDetailProps) {
   const config =
     EVENT_TYPE_CONFIG[event.event_type] ?? EVENT_TYPE_CONFIG.permit_other;
   const Icon = config.icon;
+  const valuation = FEE_STORED_AS_VALUATION.has(event.source)
+    ? null
+    : event.permit_valuation;
 
   return (
     <motion.div
@@ -83,13 +91,13 @@ export function EventDetail({ event, onClose }: EventDetailProps) {
               <p className="text-sm text-white">{event.permit_type}</p>
             </div>
           )}
-          {event.permit_valuation != null && event.permit_valuation > 0 && (
+          {valuation != null && valuation > 0 && (
             <div className="py-2 border-b border-navy-700/50">
               <p className="data-label uppercase tracking-widest text-xs mb-0.5">
                 Valuation
               </p>
               <p className="text-sm text-white font-mono">
-                ${event.permit_valuation.toLocaleString()}
+                ${valuation.toLocaleString()}
               </p>
             </div>
           )}
