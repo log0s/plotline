@@ -959,3 +959,76 @@ describe("a thumbnail that failed (TM-4)", () => {
     expect(thumbnail(NAIP_NEW)).not.toBeInTheDocument();
   });
 });
+
+// STATUS.md NV-32. The timeline listens for arrow keys on the document and
+// took them from wherever the visitor was typing.
+describe("arrow keys (NV-32)", () => {
+  const right = (target: Element) =>
+    fireEvent.keyDown(target, { key: "ArrowRight" });
+  const left = (target: Element) =>
+    fireEvent.keyDown(target, { key: "ArrowLeft" });
+
+  async function openOnOldest() {
+    stubFinishedParcel(api);
+    const app = await openFinished([`/explore/${PARCEL}?snap=${TOPO.id}`]);
+    expect(pressed()).toEqual([named(TOPO)]);
+    return app;
+  }
+
+  it("step through the snapshots from the page", async () => {
+    await openOnOldest();
+
+    right(document.body);
+    expect(pressed()).toEqual([named(LANDSAT)]);
+    left(document.body);
+    expect(pressed()).toEqual([named(TOPO)]);
+  });
+
+  it("are left alone in the search box", async () => {
+    await openOnOldest();
+    const box = screen.getByRole("textbox");
+
+    const taken = !right(box);
+
+    expect(taken).toBe(false);
+    expect(pressed()).toEqual([named(TOPO)]);
+  });
+
+  it("are left alone in a textarea and in editable text", async () => {
+    await openOnOldest();
+    const textarea = document.body.appendChild(
+      document.createElement("textarea"),
+    );
+    const editable = document.body.appendChild(document.createElement("div"));
+    editable.setAttribute("contenteditable", "true");
+    const inside = editable.appendChild(document.createElement("span"));
+
+    expect(right(textarea)).toBe(true);
+    expect(right(editable)).toBe(true);
+    expect(right(inside)).toBe(true);
+    expect(pressed()).toEqual([named(TOPO)]);
+
+    textarea.remove();
+    editable.remove();
+  });
+
+  // STATUS.md UR-S4, which rides with NV-32: in compare mode no visible map
+  // shows the selection the keys would change.
+  it("do nothing in compare mode", async () => {
+    const app = await openOnOldest();
+    fireEvent.click(control("Compare"));
+    fireEvent.click(card(TOPO));
+    fireEvent.click(card(LANDSAT));
+    await pass(500);
+    const address = () => app.router.state.location.search;
+    const before = address();
+
+    expect(right(document.body)).toBe(true);
+    await pass(500);
+
+    expect(pressed()).toEqual([named(TOPO), named(LANDSAT)]);
+    fireEvent.click(control("Compare"));
+    expect(pressed()).toEqual([]);
+    expect(address()).toBe(before);
+  });
+});

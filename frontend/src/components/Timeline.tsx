@@ -206,6 +206,19 @@ export function Timeline({
   // Keyboard navigation (imagery only)
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      // The listener is on the document, so it hears keys meant for
+      // something else. Where the visitor is typing, the arrows move the
+      // caret (NV-32).
+      if (
+        e.target instanceof Element &&
+        e.target.closest(
+          'input, textarea, [contenteditable]:not([contenteditable="false"])',
+        )
+      ) {
+        return;
+      }
+      // In compare mode no map shows a single selection (UR-S4).
+      if (compareMode) return;
       if (!visibleSnapshots.length) return;
       const idx = selectedSnapshot
         ? visibleSnapshots.findIndex((s) => s.id === selectedSnapshot.id)
@@ -222,7 +235,7 @@ export function Timeline({
         e.preventDefault();
       }
     },
-    [visibleSnapshots, selectedSnapshot, onSnapshotSelect],
+    [visibleSnapshots, selectedSnapshot, onSnapshotSelect, compareMode],
   );
 
   useEffect(() => {
