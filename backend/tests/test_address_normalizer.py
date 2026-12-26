@@ -223,21 +223,95 @@ def test_is_address_match_true_negatives(parcel: str, record: str, why: str) -> 
     assert not is_address_match(parcel, record), why
 
 
-def test_directional_variants_score_above_genuine_mismatch() -> None:
-    """The threshold only works because the two are no longer tied.
+# ── is_address_match: every street-name word (NV-02) ─────────────────────────
+#
+# Delete-the-fix: put the overlap score back (shared tokens / smaller set,
+# accepted at 0.7 or more) and six of the eight rejected rows pass as
+# matches, all but the Connecticut Avenue and Park Row ones, while
+# "2901 Blake 160" is rejected at 0.5.
 
-    Before normalization, "E 17TH ST" vs "EAST 17 STREET" (a spelling
-    variant) and "N MAIN ST" vs "S MAIN ST" (different streets) both
-    scored 0.67. Nothing placed between them could separate the two.
-    """
-    variant = ("245 E 17TH ST", "245 EAST 17 STREET")
-    mismatch = ("100 N MAIN ST", "100 S MAIN ST")
 
-    # A threshold of 1.0 still accepts the variant; anything at or below
-    # 0.67 starts accepting the mismatch. The default 0.7 sits in the gap.
-    assert is_address_match(*variant, threshold=1.0)
-    assert not is_address_match(*mismatch, threshold=0.7)
-    assert is_address_match(*mismatch, threshold=0.66)
+@pytest.mark.parametrize(
+    ("parcel", "record", "why"),
+    [
+        (
+            "100 MARTIN LUTHER KING BLVD",
+            "100 MARTIN LUTHER QUEEN BLVD",
+            "one different word in a longer name scored 3 of 4",
+        ),
+        (
+            "100 E MAIN ST N",
+            "100 E OAK ST N",
+            "the directions and the suffix outvoted the name",
+        ),
+        (
+            "1300 4TH ST SE, WASHINGTON, DC, 20003",
+            "1300 U ST SE 4, WASHINGTON, DC 20020",
+            "a stored local row: unit 4 on U Street stood in for 4th Street",
+        ),
+        (
+            "500 E ST SW, WASHINGTON, DC, 20024",
+            "500 E CAPITOL ST SW",
+            "E Street is not East Capitol Street",
+        ),
+        (
+            "10 WEST ST, NEW YORK, NY, 10004",
+            "10 WEST 33RD STREET",
+            "a number before the suffix is the street's name, not a unit",
+        ),
+        (
+            "1300 4TH ST SE, WASHINGTON, DC, 20003",
+            "1300 CONNECTICUT AVE NW 4TH FL, WASHINGTON, DC 20036",
+            "a stored local row: the search word matched a floor",
+        ),
+        (
+            "100 PARK AVE, NEW YORK, NY, 10017",
+            "100 PARK ROW",
+            "a word after the name is another street, or a suffix not known here",
+        ),
+        (
+            "100 MARTIN LUTHER BLVD",
+            "100 MARTIN LUTHER KING BLVD",
+            "the record's name is longer than the parcel's",
+        ),
+    ],
+)
+def test_a_different_street_name_word_is_rejected(parcel: str, record: str, why: str) -> None:
+    assert not is_address_match(parcel, record), why
+
+
+@pytest.mark.parametrize(
+    ("parcel", "record", "why"),
+    [
+        # Every record below is a stored local row or a shape one has.
+        ("2901 BLAKE ST, DENVER, CO, 80205", "2901 Blake 160", "no suffix, then a unit"),
+        ("1201 16TH ST, DENVER, CO, 80202", "1201 16th", "no suffix at all"),
+        ("1600 BROADWAY, DENVER, CO, 80202", "1600 N Broadway 2400 Ste", "a suite number"),
+        ("1600 BROADWAY, DENVER, CO, 80202", "1600 N BROADWAY 22ND FL", "a floor"),
+        ("1201 16TH ST, DENVER, CO, 80202", "1201 16TH ST EXT WALL", "words after the suffix"),
+        ("4800 N TELLURIDE ST, DENVER, CO, 80249", "4800 TELLURIDE", "the record drops both"),
+        (
+            "1300 4TH ST SE, WASHINGTON, DC, 20003",
+            "1300 4TH ST SE # 1002 WASHINGTON DC 20003-2554",
+            "DC sales run the city and ZIP on with no comma",
+        ),
+        ("1300 4TH ST SE, WASHINGTON, DC, 20003", "1300 4TH ST SE RU-1", "a retail unit"),
+        (
+            "200 E Santa Clara St",
+            "200 E SANTA CLARA ST , SAN JOSE CA 95113-3399",
+            "a two-word name",
+        ),
+        ("500 E ST SW, WASHINGTON, DC, 20024", "500 E ST SW", "a lettered street"),
+        ("1200 COURT PL, DENVER, CO, 80204", "1200 Court Pl", "a name that is also a suffix"),
+        (
+            "100 AVENUE OF THE AMERICAS, NEW YORK, NY, 10013",
+            "100 AVENUE OF THE AMERICAS",
+            "a name that starts with a suffix",
+        ),
+    ],
+)
+def test_real_record_shapes_still_match(parcel: str, record: str, why: str) -> None:
+    assert is_address_match(parcel, record), why
 
 
 # ── extract_search_terms ──────────────────────────────────────────────────────
