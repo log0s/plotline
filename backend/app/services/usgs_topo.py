@@ -227,8 +227,14 @@ def extract_publication_date(item: dict[str, object]) -> date | None:
 
 
 def extract_source_id(item: dict[str, object]) -> str:
-    """Extract the USGS source ID from a TNM product item."""
-    return str(item.get("sourceId", ""))
+    """The USGS source id of a TNM product, or "" when it has none.
+
+    A key that is present and null is no id. ``str`` of it is the text
+    "None", which passed the caller's empty-id guard and would have been
+    stored as the sheet's id (NV-62).
+    """
+    source_id = item.get("sourceId")
+    return "" if source_id is None else str(source_id)
 
 
 def extract_bbox_wkt(item: dict[str, object]) -> str | None:

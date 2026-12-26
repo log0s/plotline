@@ -830,6 +830,30 @@ async def test_topo_product_with_no_source_id_is_suppressed(
 
 
 @pytest.mark.asyncio
+async def test_topo_product_with_a_null_source_id_is_not_stored_as_none(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-62. Delete-the-fix: the `is None` test in `extract_source_id`.
+
+    L6 skips a product with no `sourceId` key. One whose key is present and
+    null read as the text "None", passed that guard, and was stored under it,
+    where every such sheet on every parcel would share one scene.
+    """
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [_topo_product("SRC-1955", "1955-01-01") | {"sourceId": None}],
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {}
+    row = _ledger_rows(committing_db)[("usgs_topo", "1950s")]
+    assert (row["outcome"], row["reason"]) == ("suppressed", "topo_no_source_id")
+
+
+@pytest.mark.asyncio
 async def test_topo_empty_and_capped_searches_are_distinguished(
     committing_db: sessionmaker[Session],
 ) -> None:

@@ -37,6 +37,20 @@ def test_publication_date_is_none_when_absent() -> None:
     assert usgs_topo.extract_publication_date({"sourceId": "a"}) is None
 
 
+# ── Source id ────────────────────────────────────────────────────────────────
+
+
+def test_source_id_is_read_as_text() -> None:
+    assert usgs_topo.extract_source_id({"sourceId": "5e83a1f4"}) == "5e83a1f4"
+
+
+@pytest.mark.parametrize("product", [{}, {"sourceId": None}, {"sourceId": ""}])
+def test_a_product_with_no_source_id_has_an_empty_one(product: dict[str, Any]) -> None:
+    """NV-62. Delete-the-fix: the `is None` test in `extract_source_id`. A null
+    id came back as the text "None"."""
+    assert usgs_topo.extract_source_id(product) == ""
+
+
 # ── Selection: only a sheet that contains the parcel (NV-05) ────────────────
 
 _LAT, _LNG = 39.5, -104.5
