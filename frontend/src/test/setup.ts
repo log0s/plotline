@@ -47,3 +47,9 @@ class IntersectionObserverStub {
   }
 }
 globalThis.IntersectionObserver ??= IntersectionObserverStub as never;
+
+// The timeline centres the selected card with Element.scrollTo, which jsdom
+// does not implement. Nothing is laid out here, so there is nothing to scroll.
+if (!Element.prototype.scrollTo) {
+  Element.prototype.scrollTo = () => {};
+}

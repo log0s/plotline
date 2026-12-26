@@ -57,7 +57,11 @@ export function DemographicsPanel({
 
   if (demographicsLoading) {
     return (
-      <div className="flex flex-col gap-3 p-4 animate-pulse">
+      <div
+        role="status"
+        aria-label="Loading census and property records"
+        className="flex flex-col gap-3 p-4 animate-pulse"
+      >
         <div className="h-3 w-32 bg-navy-800 rounded" />
         <div className="h-32 bg-navy-800/50 rounded-lg" />
         <div className="h-32 bg-navy-800/50 rounded-lg" />

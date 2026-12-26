@@ -377,7 +377,11 @@ export function Timeline({
   );
 
   return (
-    <div className="flex flex-col bg-navy-950/95 border-t border-navy-700/60 select-none">
+    <div
+      role="region"
+      aria-label="Timeline"
+      className="flex flex-col bg-navy-950/95 border-t border-navy-700/60 select-none"
+    >
       {/* Header bar */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-navy-800/60">
         {/* Status / progress text */}
@@ -470,6 +474,7 @@ export function Timeline({
               <span className="hidden md:block w-px h-4 bg-navy-700/60 mx-1" />
               <button
                 onClick={() => setCompareMode(!compareMode)}
+                aria-pressed={compareMode}
                 className={`flex items-center justify-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all shrink-0 min-w-[32px] min-h-[32px] ${
                   compareMode
                     ? "bg-amber-500 text-navy-950 font-semibold"
@@ -494,7 +499,10 @@ export function Timeline({
         style={{ minHeight: "96px" }}
       >
         {isEmpty && (
-          <div className="flex items-center justify-center w-full py-4 text-xs text-slate-500 text-center px-8">
+          <div
+            role="status"
+            className="flex items-center justify-center w-full py-4 text-xs text-slate-500 text-center px-8"
+          >
             No historical imagery found for this location.
             <br />
             This can happen for very rural areas or outside the continental US.
@@ -502,7 +510,10 @@ export function Timeline({
         )}
 
         {isFailed && snapshots.length === 0 && (
-          <div className="flex items-center justify-center w-full py-4 text-xs text-red-400 text-center px-8">
+          <div
+            role="alert"
+            className="flex items-center justify-center w-full py-4 text-xs text-red-400 text-center px-8"
+          >
             We couldn't build the timeline for this location
             {timelineStatus?.error_message
               ? ` (${timelineStatus.error_message})`
@@ -514,7 +525,11 @@ export function Timeline({
         )}
 
         {isProcessing && snapshots.length === 0 && (
-          <div className="flex items-center gap-3 py-2">
+          <div
+            role="status"
+            aria-label="Loading imagery"
+            className="flex items-center gap-3 py-2"
+          >
             {[1, 2, 3, 4, 5].map((i) => (
               <div
                 key={i}
@@ -624,6 +639,12 @@ function SnapshotCard({
       exit={{ opacity: 0, scale: 0.9 }}
       transition={{ duration: 0.2 }}
       onClick={() => onSelect(snapshot)}
+      aria-label={`${SOURCE_LABELS[source]} ${
+        isTopo
+          ? formatPublicationYear(snapshot.capture_date).toLowerCase()
+          : snapshot.capture_date
+      }`}
+      aria-pressed={isSelected || compareSlot != null}
       className={`relative flex flex-col items-center gap-1 shrink-0 group focus:outline-none`}
       title={
         isTopo
