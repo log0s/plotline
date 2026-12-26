@@ -16,6 +16,11 @@ SUFFIX_MAP = {
     "AVENUE": "AVE",
     "AV": "AVE",
     "STREET": "ST",
+    # Typed by a visitor and stored as the parcel's address before NV-23:
+    # production's "1535 fillmore str" matched none of Denver's 7 rows for
+    # 1535 N FILLMORE ST, because an unknown word after the name rejects
+    # (CA-11).
+    "STR": "ST",
     "BOULEVARD": "BLVD",
     "DRIVE": "DR",
     "ROAD": "RD",

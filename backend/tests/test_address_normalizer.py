@@ -358,6 +358,20 @@ def test_an_unknown_street_type_is_not_another_types_match() -> None:
     assert not is_address_match("10 ALMADEN BLVD, SAN JOSE, CA", "10  ALMADEN CI  , SAN JOSE CA")
 
 
+def test_str_is_a_street() -> None:
+    """CA-11: production's ``1535 fillmore str`` returned 7 Denver rows and
+    matched none. Delete-the-fix: remove ``STR`` from ``SUFFIX_MAP``."""
+    assert normalize_address("1535 fillmore str") == "1535 FILLMORE ST"
+    assert is_address_match("1535 fillmore str", "1535 N FILLMORE ST")
+    matches = match_records(
+        "1535 fillmore str",
+        ["1535 N FILLMORE ST", "1535 N Fillmore St 101", "1535 S FILLMORE ST"],
+        implied_directions=_DENVER,
+    )
+    assert matches.keep == [True, True, False]
+    assert not is_address_match("1535 fillmore str", "1535 FILLMORE AVE")
+
+
 # ── match_records: never both directions of one street (NV-02) ───────────────
 #
 # Delete-the-fix: make ``match_records`` keep every record that matches alone
