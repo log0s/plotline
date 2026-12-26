@@ -1949,6 +1949,29 @@ def get_served_scene_by_id(db: Session, served_id: uuid.UUID) -> ServedSceneRow 
     return _to_served_row(rows[0], mosaic)
 
 
+def scene_footprints(db: Session, cog_urls: Sequence[str]) -> dict[str, str]:
+    """``{cog_url: WKT}`` of what each stored scene at these URLs covers.
+
+    A served row carries its primary scene's bbox only. This is how a caller
+    learns where a mosaic's other tiles lie. The footprint where the scene has
+    one, else its bbox; a scene with neither is left out. Empty on SQLite,
+    which has no geometry to read.
+    """
+    wanted = sorted(set(cog_urls))
+    if not wanted or not _is_postgres(db):
+        return {}
+    placeholders = ",".join(f":u{i}" for i in range(len(wanted)))
+    rows = db.execute(
+        sa_text(
+            "SELECT s.cog_url, ST_AsText(coalesce(s.footprint, s.bbox)) FROM scenes s"
+            f" WHERE s.cog_url IN ({placeholders})"  # noqa: S608  # placeholders only
+            " AND coalesce(s.footprint, s.bbox) IS NOT NULL"
+        ),
+        {f"u{i}": url for i, url in enumerate(wanted)},
+    ).all()
+    return {str(url): str(wkt) for url, wkt in rows}
+
+
 def count_served_scenes(db: Session, parcel_id: uuid.UUID, source: str) -> int:
     """How many periods this parcel serves for one source.
 

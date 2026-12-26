@@ -1,7 +1,7 @@
 """Pre-render static preview JPEGs for FeaturedLocation cards.
 
 Uses Titiler's ``/cog/bbox`` endpoint to crop a fixed ground footprint around
-the parcel centroid from the latest NAIP snapshot. When the primary NAIP scene
+the parcel centroid from the newest NAIP snapshot whose tiles cover it. When the primary NAIP scene
 doesn't fully cover the preview bbox (common at scene edges — e.g. Hudson
 Yards on Manhattan's west side), the snapshot's ``additional_cog_urls`` mosaic
 components are fetched as PNG-with-alpha and alpha-composited to fill the gaps
@@ -15,10 +15,15 @@ import logging
 import math
 import os
 import uuid
+from collections.abc import Mapping, Sequence
 from io import BytesIO
 
 import httpx
 from PIL import Image
+from shapely import wkt
+from shapely.geometry import box
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -46,6 +51,29 @@ def composite_tiles(tiles: list[Image.Image], width: int, height: int) -> Image.
     for tile in reversed(tiles):
         canvas = Image.alpha_composite(canvas, tile)
     return canvas.convert("RGB")
+
+
+def newest_covering(
+    snapshots: Sequence[imagery_service.ServedSceneRow],
+    footprints: Mapping[str, BaseGeometry],
+    extent: tuple[float, float, float, float],
+) -> imagery_service.ServedSceneRow:
+    """The newest snapshot whose tiles together cover ``extent``, else the latest.
+
+    ``snapshots`` is oldest first and ``footprints`` is keyed by COG URL. The
+    whole mosaic is asked, not its primary tile: at a quad corner no single
+    tile contains the extent, and "the latest" is then whatever year was
+    flown last, however little of the extent its tiles reach. Navy Yard's
+    2025 has two tiles over 59% of its card, and its 2023 has four over all
+    of it (NAVY).
+    """
+    target = box(*extent)
+    for snapshot in reversed(snapshots):
+        urls = [snapshot.cog_url, *(snapshot.additional_cog_urls or [])]
+        tiles = [footprints[url] for url in urls if url in footprints]
+        if tiles and unary_union(tiles).covers(target):
+            return snapshot
+    return snapshots[-1]
 
 
 def _bbox_around(
@@ -98,17 +126,13 @@ async def render_preview(
     half_x = half_side_m * aspect
     minx, miny, maxx, maxy = _bbox_around(parcel.latitude, parcel.longitude, half_x, half_y)
 
-    # At scene edges a single NAIP COG may only cover part of the preview bbox,
-    # yielding a half-empty JPEG. Prefer the newest snapshot whose STAC footprint
-    # fully contains the requested extent; fall back to the latest if none do
-    # (and rely on the mosaic composite below to fill the gaps).
-    def _contains(snap_bbox: tuple[float, float, float, float]) -> bool:
-        sw, ss, se, sn = snap_bbox
-        return sw <= minx and ss <= miny and se >= maxx and sn >= maxy
-
-    latest = next(
-        (s for s in reversed(snapshots) if s.bbox and _contains(s.bbox)),
-        snapshots[-1],
+    footprints = imagery_service.scene_footprints(
+        db, [url for s in snapshots for url in (s.cog_url, *(s.additional_cog_urls or []))]
+    )
+    latest = newest_covering(
+        snapshots,
+        {url: wkt.loads(text) for url, text in footprints.items()},
+        (minx, miny, maxx, maxy),
     )
 
     cog_urls = [latest.cog_url, *(latest.additional_cog_urls or [])]

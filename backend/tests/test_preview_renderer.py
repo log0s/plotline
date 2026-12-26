@@ -7,11 +7,15 @@ falling through, overlap order, and the RGB flatten before the JPEG save.
 
 from __future__ import annotations
 
+import uuid
+from datetime import date
 from io import BytesIO
 
 from PIL import Image
+from shapely.geometry import box
 
-from app.services.preview_renderer import composite_tiles, decode_tile
+from app.services.imagery import ServedSceneRow
+from app.services.preview_renderer import composite_tiles, decode_tile, newest_covering
 
 W, H = 4, 2
 RED = (200, 10, 10, 255)
@@ -93,3 +97,60 @@ def test_flattened_preview_saves_as_jpeg() -> None:
     out.save(buf, "JPEG", quality=85, optimize=True)
 
     assert Image.open(BytesIO(buf.getvalue())).format == "JPEG"
+
+
+# ── Which year the card is drawn from (NAVY) ─────────────────────────────────
+
+_EXTENT = (0.0, 0.0, 1.0, 1.0)
+_WHOLE = box(-1.0, -1.0, 2.0, 2.0)
+_WEST_HALF = box(-1.0, -1.0, 0.5, 2.0)
+_EAST_HALF = box(0.5, -1.0, 2.0, 2.0)
+
+
+def _year(year: int, tiles: int) -> ServedSceneRow:
+    urls = [f"https://example.com/{year}-{n}.tif" for n in range(tiles)]
+    return ServedSceneRow(
+        id=uuid.uuid4(),
+        parcel_id=uuid.uuid4(),
+        source="naip",
+        capture_date=date(year, 7, 15),
+        stac_item_id=f"naip_{year}",
+        stac_collection="naip",
+        cog_url=urls[0],
+        thumbnail_url=None,
+        resolution_m=None,
+        cloud_cover_pct=None,
+        additional_cog_urls=urls[1:] or None,
+    )
+
+
+def test_the_card_takes_the_newest_year_whose_mosaic_covers_it() -> None:
+    """Delete-the-fix: `unary_union(tiles)` over the mosaic, back to the
+    primary tile alone.
+
+    No single 2023 tile contains the card, so the primary-only test passed
+    over it and fell back to 2025, whose one tile reaches half the card.
+    """
+    y2021, y2023, y2025 = _year(2021, 1), _year(2023, 2), _year(2025, 1)
+    footprints = {
+        y2021.cog_url: _WHOLE,
+        "https://example.com/2023-0.tif": _WEST_HALF,
+        "https://example.com/2023-1.tif": _EAST_HALF,
+        y2025.cog_url: _WEST_HALF,
+    }
+
+    assert newest_covering([y2021, y2023, y2025], footprints, _EXTENT) is y2023
+
+
+def test_the_card_takes_the_newest_year_when_it_covers() -> None:
+    y2023, y2025 = _year(2023, 1), _year(2025, 1)
+    footprints = {y2023.cog_url: _WHOLE, y2025.cog_url: _WHOLE}
+
+    assert newest_covering([y2023, y2025], footprints, _EXTENT) is y2025
+
+
+def test_the_card_falls_back_to_the_latest_year_when_none_covers() -> None:
+    y2023, y2025 = _year(2023, 1), _year(2025, 1)
+
+    assert newest_covering([y2023, y2025], {y2023.cog_url: _WEST_HALF}, _EXTENT) is y2025
+    assert newest_covering([y2023, y2025], {}, _EXTENT) is y2025
