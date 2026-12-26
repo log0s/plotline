@@ -144,8 +144,45 @@ async def test_nyc_sales_includes_borough_and_escape() -> None:
     assert queried == {"w2pb-icbu", "usep-8jbt"}
     where = mock_query.call_args_list[0].kwargs["where"]
     assert "borough='1'" in where
-    assert "350 5TH AVE" in where
+    assert "'350 %5TH AVE%'" in where
     assert "sale_price > 0" in where
+
+
+@pytest.mark.asyncio
+async def test_nyc_sales_finds_a_street_with_a_direction_and_an_ordinal() -> None:
+    """FV-1: "350 W 42ND ST" asked for "350 42" and found none of 274 sales.
+
+    The pattern and both counts were read from NYC's feed on 2026-12-25:
+    0 priced rows for ``'%350 42%'``, and 243 annualized plus 31 rolling for
+    ``'350 %42%'``. Delete-the-fix: restore ``'%{sn} {sname}%'`` and the
+    first assertion fails; restore ``limit=200`` and the second does, because
+    one dataset alone returns more rows than that.
+    """
+    from app.services.address_normalizer import extract_search_terms, is_address_match
+
+    parcel = "350 W 42ND ST, NEW YORK, NY, 10036"
+    adapter = NewYorkCountyAdapter()
+    with patch(
+        "app.services.county_adapters.query_socrata",
+        new_callable=AsyncMock,
+        return_value=[],
+    ) as mock_query:
+        await adapter.fetch_sales(*extract_search_terms(parcel))
+
+    for call in mock_query.call_args_list:
+        assert call.kwargs["where"] == (
+            "borough='1' AND upper(address) LIKE '350 %42%' AND sale_price > 0"
+        )
+        # The widest answer seen for this pattern in one dataset.
+        assert call.kwargs["limit"] > 596
+    # The spellings that pattern returns for this building.
+    for stored in (
+        "350 WEST 42ND STREET",
+        "350 WEST 42ND   STREET",
+        "350 W 42 ST",
+        "350 WEST 42ND",
+    ):
+        assert is_address_match(parcel, stored), stored
 
 
 @pytest.mark.asyncio

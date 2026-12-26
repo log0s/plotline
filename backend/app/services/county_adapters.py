@@ -779,6 +779,11 @@ class NewYorkCountyAdapter(CountyAdapter):
         ("usep-8jbt", "rolling"),
     ]
     PERMITS_RESOURCE = "ipu4-2q9a"
+    # One search word matches other streets too: "350 %42%" returned 243
+    # priced rows from the annualized dataset (read 2026-12-25), and the
+    # backlog review saw 596 from one dataset. The cap has to clear that, or
+    # the newest 200 rows of other streets crowd out the parcel's own.
+    SALES_ROW_CAP = 1000
 
     @property
     def county_name(self) -> str:
@@ -797,7 +802,12 @@ class NewYorkCountyAdapter(CountyAdapter):
     ) -> SourceFetchResult:
         sn = _escape_sql_literal(street_number)
         sname = _escape_sql_literal(street_name)
-        where = f"borough='1' AND upper(address) LIKE '%{sn} {sname}%' AND sale_price > 0"
+        # A wildcard between the number and the word, as every other adapter
+        # has. The search word has no direction and no ordinal ending, so
+        # "350 W 42ND ST" is ("350", "42"), and "350 42" with nothing between
+        # found none of NYC's "350 WEST 42ND STREET" rows (FV-1). Anchored at
+        # the start, so "1350 ..." no longer matches either.
+        where = f"borough='1' AND upper(address) LIKE '{sn} %{sname}%' AND sale_price > 0"
 
         async def _query(resource_id: str, label: str) -> list[dict[str, Any]] | None:
             try:
@@ -806,7 +816,7 @@ class NewYorkCountyAdapter(CountyAdapter):
                     resource_id,
                     where=where,
                     order="sale_date DESC",
-                    limit=200,
+                    limit=self.SALES_ROW_CAP,
                     app_token=app_token,
                 )
             except QUERY_ERRORS as exc:
