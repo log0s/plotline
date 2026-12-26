@@ -264,8 +264,10 @@ class YearOutcomeLog:
     every upstream call. So they accumulate here, keyed the same way the table
     is, and land in the session the persist step already holds.
 
-    ``ok`` rows do *not* come through here: they are written inline next to
-    their snapshot so the two commit together (see ``record_year_outcome``).
+    A period's ``ok`` does *not* come through here: it is written inline next
+    to its snapshot so the two commit together (see ``record_year_outcome``).
+    The one ``ok`` staged here is topo's whole-source row, which claims no
+    snapshot and is flushed uncommitted into the session that writes them.
     """
 
     def __init__(self, source: str) -> None:

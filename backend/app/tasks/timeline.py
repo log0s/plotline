@@ -905,6 +905,12 @@ async def _search_and_persist_topo(
         )
     elif not raw_items:
         ledger.record(whole, "absent", "no_scenes")
+    else:
+        # A whole answer with sheets in it. Decades alone left the last
+        # failed search as the whole-source key's latest word, and that row
+        # started another run every cooldown (NV-12). Staged, so it commits
+        # with the cards below.
+        ledger.record(whole, "ok")
 
     logger.info(
         "USGS topo search complete",

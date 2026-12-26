@@ -132,6 +132,31 @@ def _seed_request(
     return parcel_id, request_id, task_ids
 
 
+def _later_request(factory: sessionmaker[Session], parcel_id: uuid.UUID, source: str) -> uuid.UUID:
+    """A second request for a seeded parcel, created after the first.
+
+    ``complete``, because the first still holds the parcel's in-flight slot.
+    """
+    request_id = uuid.uuid4()
+    with factory() as db:
+        db.execute(
+            text(
+                "INSERT INTO timeline_requests (id, parcel_id, status, created_at)"
+                " VALUES (:id, :parcel_id, 'complete', datetime('now', '+1 hour'))"
+            ).bindparams(bindparam("id", type_=Uuid())),
+            {"id": request_id, "parcel_id": str(parcel_id)},
+        )
+        db.execute(
+            text(
+                "INSERT INTO timeline_request_tasks (id, timeline_request_id, source, status)"
+                " VALUES (:id, :request_id, :source, 'processing')"
+            ).bindparams(bindparam("id", type_=Uuid()), bindparam("request_id", type_=Uuid())),
+            {"id": uuid.uuid4(), "request_id": request_id, "source": source},
+        )
+        db.commit()
+    return request_id
+
+
 def _ledger_rows(factory: sessionmaker[Session]) -> dict[tuple[str, str], dict[str, str]]:
     """Every ledger row, keyed by (source, group_key)."""
     with factory() as db:
@@ -944,6 +969,51 @@ async def test_topo_empty_and_capped_searches_are_distinguished(
     capped = _ledger_rows(committing_db)[("usgs_topo", "*")]
     assert capped["outcome"] == "indeterminate"
     assert "row cap" in capped["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_topo_search_that_answers_clears_the_one_that_failed(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-12: a failed search writes the whole-source key. A later success
+    wrote only decades, so the key stayed failed and retryable for ever.
+
+    Delete-the-fix: the ``ledger.record(whole, "ok")`` in
+    ``_search_and_persist_topo``.
+    """
+    from app.services import ledger as ledger_service
+    from app.tasks.timeline import _fetch_usgs_topo
+
+    parcel_id, failed_request, _ = _seed_request(committing_db, ("usgs_topo",))
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch(
+            "app.tasks.timeline.topo_service.search_usgs_topo_products",
+            new_callable=AsyncMock,
+            side_effect=httpx.ReadTimeout("Endpoint request timed out"),
+        ),
+    ):
+        await _fetch_usgs_topo(_BBOX, parcel_id, failed_request, 39.5, -104.5)
+
+    def whole_source() -> ledger_service.LedgerGroup:
+        with committing_db() as db:
+            (group,) = [
+                g
+                for g in ledger_service.latest_outcomes(db, sources={"usgs_topo"})
+                if g.group_key == "*"
+            ]
+        return group
+
+    assert whole_source().outcome == "failed"
+    assert ledger_service.is_retryable(whole_source())
+
+    later_request = _later_request(committing_db, parcel_id, "usgs_topo")
+    await _run_topo(
+        committing_db, parcel_id, later_request, [_topo_product("SRC-1955", "1955-01-01")]
+    )
+
+    assert whole_source().outcome == "ok"
+    assert not ledger_service.is_retryable(whole_source())
 
 
 # ── Delete-the-fix: census ───────────────────────────────────────────────────
