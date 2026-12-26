@@ -25,6 +25,8 @@ to spell it or they could not run.
 Delete-the-fix on the deletion itself: restore ``app/models/parcels.py``'s
 ``ImagerySnapshot`` model, or any one of the reads step 4 removed, and
 ``test_no_source_file_names_the_retired_table`` goes red naming the file.
+The same holds for the SQL one-off deleted under NORM-40: restore it and the
+test names it.
 """
 
 from __future__ import annotations
@@ -63,11 +65,17 @@ ALLOWED = {_SCRIPTS / "snapshot_reads.py"}
 _SKIP_DIRS = {"__pycache__", ".venv", "node_modules"}
 
 
+# SQL as well as Python. Walking ``*.py`` alone left a dated one-off,
+# ``scripts/featured_naip_copy_2026-08-13.sql``, joining the dropped table for
+# four months under a guard whose first line says "script file" (NORM-40).
+_SUFFIXES = {".py", ".sql"}
+
+
 def _source_files() -> list[Path]:
     out = []
     for root in _SEARCHED:
-        for path in root.rglob("*.py"):
-            if _SKIP_DIRS & set(path.parts):
+        for path in root.rglob("*"):
+            if path.suffix not in _SUFFIXES or _SKIP_DIRS & set(path.parts):
                 continue
             out.append(path)
     return sorted(out)
