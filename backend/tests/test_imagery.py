@@ -2515,6 +2515,44 @@ def test_the_scene_key_changes_when_only_a_mosaic_tile_changes(
     assert before["scene_key"] != after["scene_key"]
 
 
+def test_a_mosaic_tile_the_list_cannot_sign_keeps_its_number(
+    client: TestClient, db: Session
+) -> None:
+    """TM-7: the page numbers ``?cog=N`` from the list, the proxy from the
+    stored row. Both must mean the same tile when one tile fails to sign.
+
+    Delete-the-fix: drop the unsigned entry from ``additional_cog_urls`` and
+    ``?cog=1`` renders ``b`` where the list's first entry is ``c``.
+    """
+    a, b, c, d = (f"{_NAIP_TILES}{name}.tif" for name in "abcd")
+    parcel_id, served_id = _serve(db, "naip", "naip_a", a, mosaic=(b, c, d))
+
+    async def _sign(url: str, **_kwargs: object) -> str:
+        if url == b:
+            raise httpx.RequestError("signer unreachable")
+        return f"{url}?sig=list"
+
+    with patch("app.api.v1.imagery.stac_service.sign_pc_url", side_effect=_sign):
+        resp = client.get(f"/api/v1/parcels/{parcel_id}/imagery")
+
+    assert resp.status_code == 200
+    (listed,) = resp.json()["snapshots"]
+    extras = listed["additional_cog_urls"]
+
+    rendered: list[str] = []
+    for number, listed_url in enumerate(extras, start=1):
+        with _upstreams() as titiler:
+            tile = client.get(f"/api/v1/imagery/{served_id}/tiles/14/4757/6457?cog={number}")
+            rendered.append(_titiler_url_param(titiler))
+        assert tile.status_code == 200
+        if listed_url is not None:
+            assert listed_url == f"{rendered[-1]}?sig=list"
+
+    assert extras == [None, f"{c}?sig=list", f"{d}?sig=list"]
+    assert rendered == [b, c, d], "every stored tile has a number, the last one included"
+    assert resp.json()["withheld"] == 0
+
+
 def test_a_replaced_scene_is_not_rendered_from_the_row_cached_under_its_id(
     client: TestClient, db: Session
 ) -> None:

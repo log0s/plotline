@@ -55,7 +55,10 @@ class ImagerySnapshotResponse(BaseModel):
     source: str
     capture_date: date
     cog_url: str
-    additional_cog_urls: list[str] | None = None
+    # One entry per stored mosaic tile, in stored order: entry N-1 is the tile
+    # `?cog=N` renders. Null where the tile could not be signed for this
+    # response (STATUS.md TM-7).
+    additional_cog_urls: list[str | None] | None = None
     bbox: list[float] | None = None
     thumbnail_url: str | None = None
     resolution_m: float | None = None

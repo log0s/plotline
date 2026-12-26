@@ -246,16 +246,21 @@ async def list_imagery(
     for snap in snapshots:
         if snap.source in _NO_SIGN_SOURCES:
             signed_cog = snap.cog_url
-            signed_extras: list[str] | None = snap.additional_cog_urls
+            signed_extras: list[str | None] | None = (
+                None if snap.additional_cog_urls is None else [*snap.additional_cog_urls]
+            )
         else:
             if snap.cog_url not in signed_map:
                 withheld += 1
                 continue
             signed_cog = signed_map[snap.cog_url]
-            # A mosaic component that didn't sign is dropped from the group;
-            # the remaining tiles still render, just with a gap.
+            # A mosaic tile that didn't sign keeps its place as null. The page
+            # asks for `?cog=N` by position in this list and the tile proxy
+            # reads position N of the stored list, so dropping an entry made
+            # every later tile ask for its neighbour and left the last one
+            # unasked (TM-7). The proxy signs again when the tile is asked for.
             signed_extras = (
-                [signed_map[u] for u in snap.additional_cog_urls if u in signed_map]
+                [signed_map.get(u) for u in snap.additional_cog_urls]
                 if snap.additional_cog_urls
                 else None
             )
