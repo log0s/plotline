@@ -763,7 +763,9 @@ async def _search_and_persist_source(
         # next run repaired it. There is now one commit and one shape, so
         # there is no partial state to repair: an interruption anywhere before
         # the commit leaves the source exactly as the run found it, and the
-        # next run redoes it from the search. The cost of that is real and is
+        # next run redoes it from the search. That next run is started by the
+        # failed task row, not by the ledger, whose rows went with the
+        # rollback (NV-11: ``imagery._failed_imagery_sources``). The cost is real and is
         # accepted deliberately: a source that dies at group 40 of 45 keeps
         # none of the 40, where before it kept them in the old table only.
         # Nothing between the loop's start and this commit performs I/O, so

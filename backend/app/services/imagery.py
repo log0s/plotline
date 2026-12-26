@@ -669,6 +669,9 @@ def maybe_refetch_for_backfill(
     making absence retryable is an operator's assertion that the request
     changed, not a default.
 
+    **A failed imagery task is a trigger of its own** (NV-11), scoped like the
+    ledger's: see ``_failed_imagery_sources``.
+
     **Every trigger stops at the retry limit** (NV-12). A source whose last
     ``FAILED_RETRY_LIMIT`` runs for this parcel all failed is not asked again
     from here. Without that, a county layer that is gone, or an address the
@@ -768,7 +771,9 @@ def maybe_refetch_for_backfill(
     if needs_refetch:
         wanted: set[str] | None = None  # None means full scope
     else:
-        wanted = _ledger_backfill_sources(db, parcel.id)
+        wanted = _ledger_backfill_sources(db, parcel.id) | _failed_imagery_sources(
+            parcel.id, streaks
+        )
         if not wanted:
             return None
 
@@ -837,6 +842,39 @@ def _ledger_backfill_sources(db: Session, parcel_id: uuid.UUID) -> set[str]:
         },
     )
     return set(by_source)
+
+
+# The sources whose failures the ledger is meant to carry, and sometimes
+# cannot. Census and property have their own triggers above.
+_LEDGER_RETRIED_SOURCES = ("naip", "landsat", "sentinel2", "usgs_topo")
+
+
+def _failed_imagery_sources(parcel_id: uuid.UUID, streaks: dict[str, int]) -> set[str]:
+    """Imagery sources whose latest task for the parcel ended ``failed``.
+
+    The ledger cannot be the only thing that asks again (NV-11). A source
+    that fails while saving rolls back the ledger rows it staged with its
+    scenes, and a task the janitor failed never wrote any, so the task row
+    is all that says the source did not finish. Read from the task row for
+    that reason, and because it clears itself: the next task that completes
+    is the latest one.
+
+    ``streaks`` is ``ledger.failed_task_streaks``: non-zero means the latest
+    task ended failed, and the retry limit ends it (NV-12).
+    """
+    from app.services import ledger as ledger_service
+
+    failed = {
+        source
+        for source in _LEDGER_RETRIED_SOURCES
+        if 0 < streaks.get(source, 0) < ledger_service.FAILED_RETRY_LIMIT
+    }
+    if failed:
+        logger.info(
+            "Failed-task backfill candidates",
+            extra={"parcel_id": str(parcel_id), "sources": sorted(failed)},
+        )
+    return failed
 
 
 # Sentinel for "every candidate source is still cooling down". Distinct from

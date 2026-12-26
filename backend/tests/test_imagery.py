@@ -2300,23 +2300,144 @@ def test_a_recent_run_of_the_same_source_suppresses_the_backfill(db: Session) ->
     assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # SimpleNamespace
 
 
+# ── A failed imagery task is asked again (STATUS.md NV-11) ───────────────────
+
+
+def _parcel_with_a_failed_task(db: Session, source: str = "naip") -> tuple[object, object]:
+    """A full run that reads partial: ``source`` failed and left no ledger row.
+
+    The parcel has no tract and no county, so no task-row trigger applies, and
+    the ledger is empty, so the ledger trigger does not either.
+    """
+    from types import SimpleNamespace
+
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "1 Save Failed Rd")
+    req = TimelineRequest(
+        id=uuid.uuid4(),
+        parcel_id=parcel_id,
+        status="partial",
+        origin="user",
+        created_at=datetime.now(UTC) - timedelta(hours=24),
+    )
+    db.add(req)
+    for name in ("naip", "landsat", "sentinel2", "usgs_topo"):
+        db.add(
+            TimelineRequestTask(
+                id=uuid.uuid4(),
+                timeline_request_id=req.id,
+                source=name,
+                status="failed" if name == source else "complete",
+            )
+        )
+    db.commit()
+    return SimpleNamespace(id=parcel_id, census_tract_id=None, county=None), req
+
+
+@pytest.mark.parametrize("source", ["naip", "landsat", "sentinel2", "usgs_topo"])
+def test_a_failed_imagery_task_with_no_ledger_row_is_asked_again(db: Session, source: str) -> None:
+    """NV-11: a source that fails while saving rolls back its ledger rows, and
+    the ledger was the only thing that retried imagery. The failed task stayed
+    failed on a parcel no later run touched.
+
+    Delete-the-fix: drop ``_failed_imagery_sources`` from ``wanted``.
+    """
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _parcel_with_a_failed_task(db, source)
+
+    backfill = maybe_refetch_for_backfill(db, parcel, req)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+    assert backfill is not None
+    assert backfill.sources == [source]
+    assert backfill.origin == "backfill"
+
+
+def test_a_failed_imagery_task_is_not_asked_again_once_a_later_run_completed(
+    db: Session,
+) -> None:
+    """The trigger reads the source's latest task on the parcel, not the full
+    run's: the scoped retry that completed is the answer, and nothing has to
+    clear the old row."""
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _parcel_with_a_failed_task(db)
+    retry = TimelineRequest(
+        id=uuid.uuid4(),
+        parcel_id=parcel.id,  # type: ignore[attr-defined]  # SimpleNamespace
+        status="complete",
+        sources=["naip"],
+        origin="backfill",
+        created_at=datetime.now(UTC) - timedelta(hours=12),
+    )
+    db.add(retry)
+    db.add(
+        TimelineRequestTask(
+            id=uuid.uuid4(), timeline_request_id=retry.id, source="naip", status="complete"
+        )
+    )
+    db.commit()
+
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
+def test_a_failed_imagery_task_waits_out_the_cooldown(db: Session) -> None:
+    from app.models.parcels import TimelineRequest
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _parcel_with_a_failed_task(db)
+    req.created_at = datetime.now(UTC) - timedelta(hours=1)  # type: ignore[attr-defined]  # ORM object
+    db.commit()
+    assert isinstance(req, TimelineRequest)
+
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
+def test_a_failed_imagery_task_stops_being_asked_at_the_retry_limit(db: Session) -> None:
+    """NV-11 inside NV-12's limit: the full run's failure and two failed
+    retries are three in a row."""
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _parcel_with_a_failed_task(db)
+    _earlier_failed_runs(db, parcel.id, "naip", 1, newer=True)  # type: ignore[attr-defined]  # SimpleNamespace
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None  # type: ignore[arg-type]  # as above
+
+    parcel, req = _parcel_with_a_failed_task(db)
+    _earlier_failed_runs(db, parcel.id, "naip", 2, newer=True)  # type: ignore[attr-defined]  # as above
+    assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # as above
+
+
 # ── A failed source has a retry limit (STATUS.md NV-12) ──────────────────────
 
 
 def _earlier_failed_runs(
-    db: Session, parcel_id: uuid.UUID, source: str, count: int, status: str = "failed"
+    db: Session,
+    parcel_id: uuid.UUID,
+    source: str,
+    count: int,
+    status: str = "failed",
+    *,
+    newer: bool = False,
 ) -> None:
-    """``count`` older requests of the parcel whose ``source`` task ended ``status``."""
+    """``count`` more requests of the parcel whose ``source`` task ended ``status``.
+
+    Older than the 24-hour-old run the setup helpers make, unless ``newer``:
+    then between it and the cooldown window.
+    """
     from app.models.parcels import TimelineRequest, TimelineRequestTask
 
     for index in range(count):
+        age = timedelta(hours=8 + index) if newer else timedelta(days=2 + index)
         req = TimelineRequest(
             id=uuid.uuid4(),
             parcel_id=parcel_id,
             status="failed",
             sources=[source],
             origin="backfill",
-            created_at=datetime.now(UTC) - timedelta(days=2 + index),
+            created_at=datetime.now(UTC) - age,
         )
         db.add(req)
         db.add(

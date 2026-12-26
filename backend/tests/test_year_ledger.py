@@ -581,6 +581,75 @@ async def test_a_served_year_writes_an_ok_row_with_its_served_row(
     assert _served_count(committing_db, parcel_id) == 2
 
 
+@pytest.mark.asyncio
+async def test_a_source_whose_save_failed_is_asked_again(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-11, end to end. The save raises, the transaction rolls back, and the
+    ledger rows staged with the scenes go with it: the ledger holds nothing
+    for the source, so the ledger cannot be what retries it. The failed task
+    row is.
+
+    Delete-the-fix: drop ``_failed_imagery_sources`` from the backfill's
+    ``wanted`` and the last assertion gets None.
+    """
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import OperationalError
+
+    from app.models.parcels import TimelineRequest
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    # A topo task too, so the missing-topo trigger has nothing to say.
+    parcel_id, request_id, _ = _seed_request(committing_db, ("landsat", "usgs_topo"))
+
+    async def mock_search(**kwargs: object) -> list[dict[str, object]]:
+        year = str(kwargs.get("datetime_range"))[:4]
+        return [_stac_item(f"LC08_{year}", f"{year}-07-01T00:00:00Z")]
+
+    with patch(
+        "app.tasks.timeline.imagery_service.reconcile_source_snapshots",
+        side_effect=OperationalError("INSERT INTO scenes", {}, Exception("connection lost")),
+    ):
+        saved = await _run_source(
+            committing_db,
+            _chunked_cfg("landsat", "landsat-c2-l2", 2015, 2016),
+            parcel_id,
+            request_id,
+            mock_search,
+        )
+
+    assert saved == 0
+    assert _ledger_rows(committing_db) == {}
+    assert _served_count(committing_db, parcel_id) == 0
+
+    with committing_db() as db:
+        # The run is over and a day old: the request closed partial beside
+        # its other sources, and the cooldown has passed. The parcel id is
+        # rewritten typed, as the app writes it: ``_seed_request`` stores it
+        # as text, which the backfill's ORM lookups cannot match on SQLite.
+        db.execute(
+            text(
+                "UPDATE timeline_requests SET status = 'partial',"
+                " created_at = datetime('now', '-1 day'), parcel_id = :parcel_id"
+            ).bindparams(bindparam("parcel_id", type_=Uuid())),
+            {"parcel_id": parcel_id},
+        )
+        db.commit()
+        request = db.get(TimelineRequest, request_id)
+        assert request is not None
+        task_status = db.execute(
+            text("SELECT status FROM timeline_request_tasks WHERE source = 'landsat'")
+        ).scalar_one()
+        parcel = SimpleNamespace(id=parcel_id, census_tract_id=None, county=None)
+
+        backfill = maybe_refetch_for_backfill(db, parcel, request)  # type: ignore[arg-type]  # SimpleNamespace stands in for Parcel
+
+        assert task_status == "failed"
+        assert backfill is not None
+        assert backfill.sources == ["landsat"]
+
+
 # ── Delete-the-fix: the NAIP point-coverage gate ─────────────────────────────
 
 
