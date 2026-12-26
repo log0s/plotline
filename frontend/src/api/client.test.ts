@@ -55,10 +55,16 @@ describe("automatic retries", () => {
     expect(shouldAutoRetry(0, await errorFrom(status))).toBe(false);
   });
 
-  it("tries a 429 again only when it names a wait", async () => {
-    expect(shouldAutoRetry(0, await errorFrom(429))).toBe(false);
-    expect(
-      shouldAutoRetry(0, await errorFrom(429, { "Retry-After": "60" })),
-    ).toBe(true);
-  });
+  // A browser hides Retry-After from a page on another origin unless the
+  // API exposes it, so "names no wait" is also what an unexposed header
+  // looks like (STATUS.md ES-1).
+  it.each([429, 503])(
+    "tries a %i again only when it names a wait the page can read",
+    async (status) => {
+      expect(shouldAutoRetry(0, await errorFrom(status))).toBe(false);
+      expect(
+        shouldAutoRetry(0, await errorFrom(status, { "Retry-After": "60" })),
+      ).toBe(true);
+    },
+  );
 });

@@ -28,17 +28,27 @@ function retryAfterMs(response: Response): number | null {
 // here may keep asking for as long as the tab is open.
 const AUTO_RETRIES = 2;
 
+// The API saying "not now": the rate limiter, admission control, a list it
+// cannot sign at the moment. Each comes with the API's own sentence.
+const REFUSALS = [429, 503];
+
 /**
  * Whether to try a failed request again without being asked.
  *
- * A 4xx is an answer and is not asked again. A 429 is tried again only when
- * it names a wait: without one, any wait chosen here is a guess that spends
- * the visitor's allowance.
+ * A 4xx is an answer and is not asked again. A refusal is tried again only
+ * on a wait the API names and the page can read: any wait chosen here would
+ * be a guess, sent to a server that has just said it is busy. Without one
+ * the page shows the API's sentence and the control at once.
+ *
+ * "Can read" is not a given. Retry-After is not a header a browser shows a
+ * page on another origin unless the API lists it in
+ * Access-Control-Expose-Headers, and plotline.land and the API are two
+ * origins (STATUS.md ES-1).
  */
 function shouldAutoRetry(failureCount: number, error: unknown): boolean {
   if (failureCount >= AUTO_RETRIES) return false;
   if (!(error instanceof ApiRequestError)) return true;
-  if (error.status === 429) return error.retryAfterMs != null;
+  if (REFUSALS.includes(error.status)) return error.retryAfterMs != null;
   return error.status === 0 || error.status >= 500;
 }
 

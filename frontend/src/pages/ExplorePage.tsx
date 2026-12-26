@@ -156,7 +156,12 @@ export default function ExplorePage() {
     // Records held from before a run this page watched finish are from
     // before it (NV-26).
     if (runWasInFlight) reloadRecords();
-    const t = setTimeout(() => void imageryQuery.refetch(), 500);
+    const t = setTimeout(() => {
+      // A list that has just been refused is not asked for again by this:
+      // the refusal is showing, with its own tries and its control.
+      const list = queryClient.getQueryState(["imagery", parcelId]);
+      if (list?.status !== "error") void imageryQuery.refetch();
+    }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when status transitions, not on every refetch identity change
   }, [runStatus]);

@@ -613,6 +613,19 @@ describe("nothing found is said only of an answer (NV-31)", () => {
       expect(pressed()).toEqual([named(NAIP_NEW)]);
     });
 
+    // What the page on plotline.land sees today: the API does not expose
+    // Retry-After to another origin (STATUS.md ES-1).
+    it("offers the try at once when it cannot read the wait", async () => {
+      stubFinishedParcel(api);
+      api.on("GET", IMAGERY, refusal(503, SAYS.unsigned));
+
+      await open();
+
+      expect(tryAgainIn(alertSaying(SAYS.unsigned))).toBeInTheDocument();
+      await pass(30 * 60_000);
+      expect(listAsked()).toBe(1);
+    });
+
     it("says none was found when the run is delivered and the list is empty", async () => {
       stubFinishedParcel(api, { snapshots: [] });
 
