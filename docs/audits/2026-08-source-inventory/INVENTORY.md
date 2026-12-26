@@ -1359,6 +1359,13 @@ fails, falls back to unsigned URL"). Against HEAD:
 That findings document is frozen and may only be annotated, so this section is
 the correction of record.
 
+*Later (2026-12-26): since `efb7d96` (STATUS.md NV-07; committed on branch
+`batch-4-tiles`, not pushed, not deployed) two entries below are keyed on the
+scene a row serves and not on the row: Redis `stac:{scene_key}`, and
+`_snapshot_cache` on `(id, scene_key)`. A tile is `immutable` only under an
+address whose `?scene=` names the scene it shows; any other address is
+answered `no-cache`. `../2026-12-tiles-match-scene/REPORT.md`.*
+
 **Redis (all keys, verified by enumerating every `get`/`set`/`setex` call in
 `backend/app`):**
 

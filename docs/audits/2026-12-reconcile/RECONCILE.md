@@ -378,6 +378,8 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 
 **NV-07. Cached tiles outlive the scene they came from.** A replaced scene keeps its id. The server keeps the old file address for up to 300 s and the old Landsat item for up to an hour. Browsers keep old tiles for 24 hours, marked `immutable`. So the new date appears over the old picture. Nothing clears these caches. **Land it before NV-05 and R1**, whose requeues replace many scenes at once.
 
+**Resolved:** `efb7d96` (API) and `6da6ebd` (page), 2026-12-26. Committed on branch `batch-4-tiles`, not merged, not pushed, not deployed. The scene's key is in the tile address, in both cache keys, and in the URL that keys Titiler's item cache, a third cache this paragraph does not name. Thumbnails do not have the fault. Report: `../2026-12-tiles-match-scene/REPORT.md`.
+
 **NV-08. A small backfill hides a finished page. Confirmed with a correction.** Opening a link is mostly safe, because data loads before the trigger answers. Searching for the address is not: `POST /geocode` returns the backfill's id. In a page test, a failed Landsat-only backfill on a healthy parcel gave "Timeline failed" and never requested demographics or events. Fix: return the full run's id.
 
 **NV-09. Everything failed, recorded as `partial`.** `aggregate_request_status` on five failed sources and one skipped returns `partial`. Only `failed` gets a fresh run straight away. A `partial` one is reused, and the gaps wait for the six-hour backfill. Y1 settled that "skipped is not a failure" and did not consider this case. No test covers it. Local occurrence: none.
