@@ -2,18 +2,19 @@ import type {
   ImageryListResponse,
   ImagerySource,
   TimelineRequest,
+  TriggerTimelineResponse,
 } from "../types";
 import { BASE_URL, apiFetch, handleResponse } from "./client";
 
 export async function triggerTimeline(
   parcelId: string,
   signal?: AbortSignal,
-): Promise<{ timeline_request_id: string }> {
+): Promise<TriggerTimelineResponse> {
   const response = await apiFetch(`${BASE_URL}/parcels/${parcelId}/timeline`, {
     method: "POST",
     signal,
   });
-  return handleResponse<{ timeline_request_id: string }>(response);
+  return handleResponse<TriggerTimelineResponse>(response);
 }
 
 export async function getTimelineRequest(

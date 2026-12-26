@@ -29,8 +29,10 @@ import type {
   FeaturedLocation,
   GeocodeResponse,
   ImageryListResponse,
+  ParcelResponse,
   PropertyEventsResponse,
   TimelineRequest,
+  TriggerTimelineResponse,
 } from "../types";
 import { demographicsAdams } from "./fixtures/demographics-adams";
 import { demographicsInflight } from "./fixtures/demographics-inflight";
@@ -41,9 +43,11 @@ import { eventsStapleton } from "./fixtures/events-stapleton";
 import { featuredList } from "./fixtures/featured-list";
 import { geocodeStapleton } from "./fixtures/geocode-stapleton";
 import { imageryStapleton } from "./fixtures/imagery-stapleton";
+import { parcelStapleton } from "./fixtures/parcel-stapleton";
 import { timelineInflight } from "./fixtures/timeline-inflight";
 import { timelinePropertyCompleteZero } from "./fixtures/timeline-property-complete-zero";
 import { timelinePropertyFailed } from "./fixtures/timeline-property-failed";
+import { triggerStapleton } from "./fixtures/trigger-stapleton";
 
 /**
  * Strip `as const` readonly modifiers. Homomorphic, so tuples stay tuples —
@@ -90,6 +94,8 @@ const _a9: TimelineRequest = mut(timelinePropertyCompleteZero);
 const _a10: TimelineRequest = mut(timelinePropertyFailed);
 const _a11: ImageryListResponse = mut(imageryStapleton);
 const _a12: { locations: FeaturedLocation[] } = mut(featuredList);
+const _a13: ParcelResponse = mut(parcelStapleton);
+const _a14: TriggerTimelineResponse = mut(triggerStapleton);
 
 /* ── field in the payload that the type does not declare ────────────────── */
 
@@ -106,6 +112,8 @@ const _e10: NoExtra<typeof timelinePropertyFailed, TimelineRequest> = yes;
 const _e11: NoExtra<typeof imageryStapleton, ImageryListResponse> = yes;
 const _e12: NoExtra<typeof featuredList, { locations: FeaturedLocation[] }> =
   yes;
+const _e13: NoExtra<typeof parcelStapleton, ParcelResponse> = yes;
+const _e14: NoExtra<typeof triggerStapleton, TriggerTimelineResponse> = yes;
 
 describe("API type contract", () => {
   it("is enforced by tsc, not by this assertion", () => {
@@ -124,6 +132,8 @@ describe("API type contract", () => {
         _a10,
         _a11,
         _a12,
+        _a13,
+        _a14,
         _e1,
         _e2,
         _e3,
@@ -136,7 +146,9 @@ describe("API type contract", () => {
         _e10,
         _e11,
         _e12,
+        _e13,
+        _e14,
       ].length,
-    ).toBe(24);
+    ).toBe(28);
   });
 });

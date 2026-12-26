@@ -12,15 +12,6 @@ import type { ImagerySnapshot } from "../types";
 const DEFAULT_SOURCE_ID = "plotline-imagery";
 const DEFAULT_LAYER_ID = "plotline-imagery-layer";
 
-/**
- * `scene_key` names the picture behind `id`. A re-run can replace a row's
- * scene and keep its id, so the id alone would let the browser show the old
- * tiles, which it keeps for a day, under the new date (STATUS.md NV-07).
- * Optional: an API from before the field existed sends none, and then the
- * address is the one that API has always served.
- */
-type KeyedSnapshot = ImagerySnapshot & { scene_key?: string | null };
-
 interface ApplyImageryOptions {
   sourceId?: string;
   layerId?: string;
@@ -73,9 +64,12 @@ export function applyImageryLayer(
 
   const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
   const tilesBase = `${apiBase}/api/v1/imagery/${snapshot.id}/tiles/{z}/{x}/{y}`;
-  const keyed: KeyedSnapshot = snapshot;
-  const scene = keyed.scene_key
-    ? `scene=${encodeURIComponent(keyed.scene_key)}`
+  // `scene_key` names the picture behind `id`. A re-run can replace a row's
+  // scene and keep its id, so the id alone would let the browser show the old
+  // tiles, which it keeps for a day, under the new date (STATUS.md NV-07).
+  // A list with no key gets the address the API has always served.
+  const scene = snapshot.scene_key
+    ? `scene=${encodeURIComponent(snapshot.scene_key)}`
     : "";
 
   // Build the list of source/layer entries — primary first, then one per

@@ -3,12 +3,15 @@
  *
  * Source endpoint: GET /api/v1/parcels/{id}/demographics
  * Parcel:          e032a469-d6c9-49d6-927e-e26779cea3a6 (Adams County, CO)
- * Captured:        2026-08-24 from the local dev stack (docker compose)
- * Backend git SHA: 31677c7f60dc25016e44ac2ebd3df786e407deab
+ * Captured:        2026-12-26 from the local dev stack (docker compose)
+ * Backend git SHA: 715a5d9e59082d07dc53dbaa75fe053a245733d6
  *
  * 9 snapshots. Pairs with events-adams-zero and
  * timeline-property-complete-zero: all three come from the same parcel,
  * whose property task genuinely completed having found nothing.
+ *
+ * Captured again for `geography` on every snapshot (STATUS.md RT-5, NV-22).
+ * Every other value is what the 2026-08-24 capture held.
  */
 export const demographicsAdams = {
   parcel_id: "e032a469-d6c9-49d6-927e-e26779cea3a6",
@@ -18,6 +21,7 @@ export const demographicsAdams = {
       year: 2000,
       dataset: "decennial",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 6230,
       median_household_income: null,
       median_home_value: null,
@@ -34,6 +38,7 @@ export const demographicsAdams = {
       year: 2009,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 6402,
       median_household_income: 102276,
       median_home_value: 278300,
@@ -50,6 +55,7 @@ export const demographicsAdams = {
       year: 2010,
       dataset: "decennial",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 6742,
       median_household_income: null,
       median_home_value: null,
@@ -66,6 +72,7 @@ export const demographicsAdams = {
       year: 2012,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 6696,
       median_household_income: 87104,
       median_home_value: 273600,
@@ -82,6 +89,7 @@ export const demographicsAdams = {
       year: 2015,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 7199,
       median_household_income: 92097,
       median_home_value: 302400,
@@ -98,6 +106,7 @@ export const demographicsAdams = {
       year: 2018,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 6978,
       median_household_income: 88182,
       median_home_value: 352500,
@@ -114,6 +123,7 @@ export const demographicsAdams = {
       year: 2020,
       dataset: "decennial",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 7509,
       median_household_income: null,
       median_home_value: null,
@@ -130,6 +140,7 @@ export const demographicsAdams = {
       year: 2021,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 7366,
       median_household_income: 98283,
       median_home_value: 443400,
@@ -146,6 +157,7 @@ export const demographicsAdams = {
       year: 2023,
       dataset: "acs5",
       tract_fips: "08001008526",
+      geography: "08001008526",
       total_population: 7114,
       median_household_income: 117036,
       median_home_value: 575100,
@@ -160,8 +172,8 @@ export const demographicsAdams = {
     },
   ],
   subtitles: [
-    "Population grew 14% since 2000 (6,230 \u2192 7,114)",
-    "Median home value rose 107% since 2009 ($278,300 \u2192 $575,100, nominal)",
+    "Population grew 14% since 2000 (6,230 → 7,114)",
+    "Median home value rose 107% since 2009 ($278,300 → $575,100, nominal)",
     "Owner-occupied shifted from 90% to 76%",
     "Median resident age: 39.0",
     "Typical home built in 1996",

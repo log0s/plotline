@@ -17,12 +17,18 @@ const snapshot: ImagerySnapshot = {
   cloud_cover_pct: null,
   stac_item_id: "naip_a",
   stac_collection: "naip",
+  scene_key: null,
 };
 
-/** The snapshot as the list sends it once the API knows the field. */
 function withKey(scene_key: string | null): ImagerySnapshot {
-  const keyed = { ...snapshot, scene_key };
-  return keyed;
+  return { ...snapshot, scene_key };
+}
+
+/** The snapshot as an API from before the field sent it: no key at all. */
+function withoutKey(): ImagerySnapshot {
+  const legacy: Partial<ImagerySnapshot> = { ...snapshot };
+  delete legacy.scene_key;
+  return legacy as ImagerySnapshot;
 }
 
 /** The tile address of every raster source the call adds, by source id. */
@@ -63,13 +69,29 @@ describe("applyImageryLayer tile addresses", () => {
     );
   });
 
+  // STATUS.md TM-7. The list puts null where a mosaic tile could not be
+  // signed, so that position N is still `?cog=N` at the proxy. Delete-the-fix:
+  // filter the nulls out before numbering and the third tile is asked for as
+  // cog=2, which is another tile.
+  it("numbers mosaic tiles by position, past one that could not be signed", () => {
+    const mosaic: ImagerySnapshot = {
+      ...withKey("aaaa1111"),
+      additional_cog_urls: ["https://example.com/a2.tif", null, "a4.tif"],
+    };
+
+    expect(tileAddresses(mosaic)).toMatchObject({
+      "plotline-imagery-cog-1": `${TILES}?cog=1&scene=aaaa1111`,
+      "plotline-imagery-cog-3": `${TILES}?cog=3&scene=aaaa1111`,
+    });
+  });
+
   // The page and the API deploy at different times. A list from an API that
   // predates the field must still produce the address that API serves.
   it("keeps the old address when the list carries no scene key", () => {
-    expect(tileAddresses(snapshot)).toEqual({
+    expect(tileAddresses(withoutKey())).toEqual({
       "plotline-imagery": TILES,
       "plotline-imagery-cog-1": `${TILES}?cog=1`,
     });
-    expect(tileAddresses(withKey(null))).toEqual(tileAddresses(snapshot));
+    expect(tileAddresses(withKey(null))).toEqual(tileAddresses(withoutKey()));
   });
 });

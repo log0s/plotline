@@ -3,31 +3,36 @@
  *
  * Source endpoint: GET /api/v1/parcels/{id}/imagery
  * Parcel:          70a496c7-3480-4752-b3ad-e0bdc59d8736 (8340 Northfield Blvd, Denver CO 80238 — Stapleton/Central Park)
- * Captured:        2026-08-24 from the local dev stack (docker compose)
- * Backend git SHA: b4c3a2bd8b0fa1e620395d894fd7cfb641cefda9
+ * Captured:        2026-12-26 from the local dev stack (docker compose)
+ * Backend git SHA: 715a5d9e59082d07dc53dbaa75fe053a245733d6
  *
- * 70 snapshots: 43 landsat, 7 naip, 13 sentinel2, 7 usgs_topo. Exercises every member of the
+ * 69 snapshots: 43 landsat, 7 naip, 12 sentinel2, 7 usgs_topo. Exercises every member of the
  * ImagerySource union in one payload.
  *
+ * Captured again for `scene_key` on every snapshot and `withheld` on the
+ * list (STATUS.md TM-2, NV-10). `withheld` is 0: every row signed. The row
+ * ids differ from the 2026-08-24 capture because the rows were rebuilt in
+ * between.
+ *
  * REDACTION — the ONLY hand-edit, applied mechanically:
- * 20 cog_url values carried live Azure SAS tokens (naip and
- * sentinel2 blobs are signed at response time; landsat and usgs_topo are
- * public and unsigned). Everything up to and including the "?" is verbatim;
- * the query string is replaced with the literal "<SAS-REDACTED>". Tokens
- * were read-only (sp=rl) delegated SAS for Planetary Computer's public
+ * 19 cog_url values carried live Azure SAS tokens (naip and sentinel2
+ * blobs are signed at response time; landsat and usgs_topo are public and
+ * unsigned). Everything up to and including the "?" is verbatim; the query
+ * string is replaced with the literal "<SAS-REDACTED>". Tokens were
+ * read-only (sp=rl) delegated SAS for Planetary Computer's public
  * containers with a ~25h expiry, so nothing of value was removed — but a
  * signature parameter does not belong in git history. cog_url is `string`
  * on both sides, so the redaction cannot affect what this fixture measures.
  *
- * Note additional_cog_urls is null on all 70 snapshots: this parcel has no
- * multi-tile NAIP mosaic, so the mosaic branch of ImagerySnapshot is
- * declared here but not exercised.
+ * Note additional_cog_urls is null on all 69 snapshots: this parcel has no
+ * multi-tile NAIP mosaic, so the mosaic branch of ImagerySnapshot, and a
+ * null entry inside it (STATUS.md TM-7), is declared here but not exercised.
  */
 export const imageryStapleton = {
   parcel_id: "70a496c7-3480-4752-b3ad-e0bdc59d8736",
   snapshots: [
     {
-      id: "ea7337a5-c1d3-4803-9fbe-b5f064a30c31",
+      id: "477d7384-0c76-4ca0-9824-3e0930bcb522",
       source: "usgs_topo",
       capture_date: "1890-01-01",
       cog_url:
@@ -39,9 +44,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "604ea84ad34eb12031203797",
       stac_collection: "usgs-historical-topo",
+      scene_key: "4d9b65910a877e39",
     },
     {
-      id: "98ef1972-3f58-4ffe-b1e9-6a38cf46002c",
+      id: "b0dd4f5d-e4a8-460d-89d5-253ca8293813",
       source: "usgs_topo",
       capture_date: "1938-01-01",
       cog_url:
@@ -53,9 +59,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a37fae4b00f54eb3df529",
       stac_collection: "usgs-historical-topo",
+      scene_key: "e49b0023308cc535",
     },
     {
-      id: "497dafb9-2393-41b8-b645-92fe60545909",
+      id: "fff37fe4-32e1-4a09-9f0f-35c1b09fba9c",
       source: "usgs_topo",
       capture_date: "1940-01-01",
       cog_url:
@@ -67,9 +74,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a502ee4b00f54eb4093a2",
       stac_collection: "usgs-historical-topo",
+      scene_key: "6511884041a56f18",
     },
     {
-      id: "42b32000-67e6-48a2-a2c6-cc06ddab0367",
+      id: "d999e52e-f107-4299-8d49-63aace5afc17",
       source: "usgs_topo",
       capture_date: "1950-01-01",
       cog_url:
@@ -81,9 +89,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a37fae4b00f54eb3df52e",
       stac_collection: "usgs-historical-topo",
+      scene_key: "5cc9986c8258fa79",
     },
     {
-      id: "ca44303d-1763-4e02-b98c-1b40e01c166e",
+      id: "247d1e61-08c6-41d4-b7d5-8af5316fb34c",
       source: "usgs_topo",
       capture_date: "1965-01-01",
       cog_url:
@@ -95,9 +104,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a3797e4b00f54eb3ded3f",
       stac_collection: "usgs-historical-topo",
+      scene_key: "c32a61d47fc44cad",
     },
     {
-      id: "21bdba0e-03e5-44fe-b0d3-493e42b16c6c",
+      id: "d2088135-96d4-4d62-95d1-de67eb46de16",
       source: "usgs_topo",
       capture_date: "1972-01-01",
       cog_url:
@@ -109,9 +119,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a3ab7e4b00f54eb3e3c96",
       stac_collection: "usgs-historical-topo",
+      scene_key: "a5195b5857ebfa8d",
     },
     {
-      id: "5a749b2c-ed99-4b48-9b3a-ed5ed69d1a8b",
+      id: "172143e1-a0a7-4037-8b22-122df950fe98",
       source: "usgs_topo",
       capture_date: "1981-01-01",
       cog_url:
@@ -123,9 +134,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "5a8a2690e4b00f54eb3c25d3",
       stac_collection: "usgs-historical-topo",
+      scene_key: "6130d96a1d6181a2",
     },
     {
-      id: "c9a7604e-06c7-4099-91a4-d74c266193a3",
+      id: "92af5a93-d411-41f4-afba-e2e73af1dde1",
       source: "landsat",
       capture_date: "1984-06-22",
       cog_url:
@@ -138,9 +150,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19840622_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "d2c02a269c4414a8",
     },
     {
-      id: "3adbec2b-edf7-4dfd-808f-71f4939eff73",
+      id: "b0473bf3-794a-4345-bdba-aac5b5c508b7",
       source: "landsat",
       capture_date: "1985-10-15",
       cog_url:
@@ -153,9 +166,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19851015_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "eed6b78ebe05d79e",
     },
     {
-      id: "3b2cbd72-ea88-4e4a-951d-3f70185c7cde",
+      id: "51c42220-de3f-482e-b1cb-f37a61fdebf6",
       source: "landsat",
       capture_date: "1986-08-15",
       cog_url:
@@ -168,9 +182,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19860815_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "fa855888dc0ed68c",
     },
     {
-      id: "686aa7f7-23e2-4d93-945d-e254a4f19bd2",
+      id: "7091de4a-8cbb-4bb0-b5fa-50cf01026b0f",
       source: "landsat",
       capture_date: "1987-10-21",
       cog_url:
@@ -183,9 +198,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19871021_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "d271e145690c9d02",
     },
     {
-      id: "26b1f042-f31d-4bc8-9a11-9e38a5ccf13c",
+      id: "8209750a-305e-4dce-8db4-9d24a73c5655",
       source: "landsat",
       capture_date: "1988-10-23",
       cog_url:
@@ -198,9 +214,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19881023_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "c8700dc5b9caa728",
     },
     {
-      id: "1e112fc9-1a60-4299-90c2-0240eb34cabd",
+      id: "69eff279-606a-491e-b6d9-fbafe6cfa538",
       source: "landsat",
       capture_date: "1989-10-10",
       cog_url:
@@ -213,9 +230,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19891010_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "997ecc67511c4180",
     },
     {
-      id: "837e4934-a9d5-4ef8-8c27-a9e794550e4d",
+      id: "2a9b16e2-6a00-482e-8eb3-626aa9e75354",
       source: "landsat",
       capture_date: "1990-10-29",
       cog_url:
@@ -228,9 +246,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19901029_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "c77a7783ef44513b",
     },
     {
-      id: "6a664508-5fd7-441c-9bde-0ab93b95fe6f",
+      id: "1e9f5a9b-c404-4503-ae74-9759e9994bb6",
       source: "landsat",
       capture_date: "1991-10-16",
       cog_url:
@@ -243,9 +262,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19911016_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "a2c70dbbeab43364",
     },
     {
-      id: "77a0cb29-f76e-4e98-be47-585b1ab555b8",
+      id: "d0d8c7d6-ccdc-4e67-9ada-b622fee3270f",
       source: "landsat",
       capture_date: "1992-12-21",
       cog_url:
@@ -258,9 +278,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19921221_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "332f5f0db3f80ca7",
     },
     {
-      id: "694273c4-8cbc-43f3-8551-ec1961ca7b3b",
+      id: "b515213b-e28b-4417-8123-8cab67eb558d",
       source: "landsat",
       capture_date: "1993-10-21",
       cog_url:
@@ -273,9 +294,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19931021_02_T2",
       stac_collection: "landsat-c2-l2",
+      scene_key: "c282a94d051662bc",
     },
     {
-      id: "ea7c9f96-c88c-4b00-8934-528dbbb054cb",
+      id: "bcaacc2b-df98-45e5-a72d-26ec79543635",
       source: "landsat",
       capture_date: "1994-09-06",
       cog_url:
@@ -288,9 +310,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19940906_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "82a557089cefe410",
     },
     {
-      id: "63179d8e-3402-4ee1-8d49-2ae8c587875e",
+      id: "42c2a098-ef86-4f55-86d5-b1ff03b46fb1",
       source: "landsat",
       capture_date: "1995-11-03",
       cog_url:
@@ -303,9 +326,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_034032_19951103_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "b4594a8fa25329f1",
     },
     {
-      id: "04eb98ea-46fd-4459-ace6-943073bc68e3",
+      id: "a988486b-37cb-4ead-ac9c-7673316d5552",
       source: "landsat",
       capture_date: "1996-08-17",
       cog_url:
@@ -318,9 +342,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_034032_19960817_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "ccb07dfd8af14630",
     },
     {
-      id: "f5b27646-dcb6-4e25-a2c7-302e490e8c82",
+      id: "6787e66f-a075-4eca-b76c-41e91728d3ef",
       source: "landsat",
       capture_date: "1997-10-16",
       cog_url:
@@ -333,9 +358,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19971016_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "b1d475516af0b533",
     },
     {
-      id: "0ebbf170-ecd8-4834-b254-1b3d35371c8f",
+      id: "33448853-4248-4ad3-9c66-ab2d26f446a1",
       source: "landsat",
       capture_date: "1998-09-17",
       cog_url:
@@ -348,9 +374,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19980917_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "27111ece3e8a6c48",
     },
     {
-      id: "6d846bf3-9a7e-4201-932b-d3bf1c799158",
+      id: "9e106364-5b5d-415e-8648-23faaacc08b3",
       source: "landsat",
       capture_date: "1999-11-23",
       cog_url:
@@ -363,9 +390,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_19991123_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "dda1e927ea78a7b4",
     },
     {
-      id: "8dadaf6c-cd22-47e2-bd82-3d7254d23393",
+      id: "f6fd6b46-42ab-493b-880b-ed9a60dc1669",
       source: "landsat",
       capture_date: "2000-11-25",
       cog_url:
@@ -378,9 +406,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20001125_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "4f97bffa1b335ac4",
     },
     {
-      id: "3c4692cf-0f16-478d-9c9a-4d42021b5196",
+      id: "837c535e-f66c-435c-8a8c-0897ca96f30a",
       source: "landsat",
       capture_date: "2001-11-28",
       cog_url:
@@ -393,9 +422,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20011128_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "ac23e29d5e22301b",
     },
     {
-      id: "6e099d1a-5cac-49d0-b4f0-aa1036897bb1",
+      id: "a9d95245-de46-4c59-8a00-81f8d9846c3e",
       source: "landsat",
       capture_date: "2002-10-21",
       cog_url:
@@ -408,9 +438,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 1.0,
       stac_item_id: "LT05_L2SP_034032_20021021_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "c92d25254fc7d831",
     },
     {
-      id: "0b88c66e-13fa-4d71-ab02-f56faf6f2bcd",
+      id: "f8ec89b4-5002-480a-bcd8-8abe099768cf",
       source: "landsat",
       capture_date: "2003-10-17",
       cog_url:
@@ -423,9 +454,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20031017_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "e72250757a781a15",
     },
     {
-      id: "5995cc89-5803-46b7-aa98-52e66a234ac7",
+      id: "1bf78434-f833-4e9c-a307-b3d4b1a30931",
       source: "landsat",
       capture_date: "2004-09-17",
       cog_url:
@@ -438,9 +470,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20040917_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "e8e7366386c3822a",
     },
     {
-      id: "25b2520f-f0c3-49b8-bae2-fa8e55b93249",
+      id: "2ded1b9f-d19d-429a-b1d9-cc1bfaa7ed4b",
       source: "landsat",
       capture_date: "2005-11-23",
       cog_url:
@@ -453,9 +486,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20051123_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "63d2264fe09384cb",
     },
     {
-      id: "6a418cb3-a1ae-4681-8778-b38c323db25f",
+      id: "66ad753f-f01e-42f1-a2bd-dc647efe3267",
       source: "landsat",
       capture_date: "2006-12-03",
       cog_url:
@@ -468,9 +502,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_034032_20061203_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "a5ad3ecd2058c063",
     },
     {
-      id: "ffa0a220-eeb2-417f-9ff7-38b6fa1b93a2",
+      id: "c0267d0d-7bc0-49c3-b971-b08368965ca3",
       source: "landsat",
       capture_date: "2007-09-26",
       cog_url:
@@ -483,9 +518,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20070926_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "b7c5f1454589c6a2",
     },
     {
-      id: "19279af7-0c06-401a-9d22-3c7dfc38308f",
+      id: "aef1c34e-7a87-490d-b564-c8236c44b69b",
       source: "landsat",
       capture_date: "2008-10-30",
       cog_url:
@@ -498,9 +534,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20081030_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "8d1dc005945716f8",
     },
     {
-      id: "fc08819f-df2b-4643-bc94-1ccdb73c4561",
+      id: "1d868e35-4eca-47e9-a692-fdb1fb036058",
       source: "landsat",
       capture_date: "2009-11-18",
       cog_url:
@@ -513,9 +550,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20091118_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "cc2c7c394a29968c",
     },
     {
-      id: "2f42257c-03c9-40be-9f1e-83f114f77882",
+      id: "0ccedbcd-6327-4a6d-a30f-5f0d0dc696d8",
       source: "landsat",
       capture_date: "2010-11-05",
       cog_url:
@@ -528,9 +566,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20101105_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "3c45aac9e8e856c7",
     },
     {
-      id: "09550290-ea60-418f-82e0-f689e623dd4a",
+      id: "ab7a5fef-c689-4845-a5e9-be409e719190",
       source: "naip",
       capture_date: "2011-07-23",
       cog_url:
@@ -543,9 +582,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_1_20110723_20110901",
       stac_collection: "naip",
+      scene_key: "8de99ce7f9f98403",
     },
     {
-      id: "88f593eb-7dd6-48cd-9077-1f151a7aa793",
+      id: "2a45efcb-6d50-4046-ad44-03daecafc6c4",
       source: "landsat",
       capture_date: "2011-10-23",
       cog_url:
@@ -558,9 +598,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LT05_L2SP_033032_20111023_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "f3ad416ae69a124c",
     },
     {
-      id: "8a0a7adb-9599-4c6a-a229-8b0f05209a78",
+      id: "6398b36a-7b44-403e-8678-73918b4475c1",
       source: "landsat",
       capture_date: "2012-10-08",
       cog_url:
@@ -573,9 +614,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LE07_L2SP_034032_20121008_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "2abc8505e3404ccb",
     },
     {
-      id: "525b68dd-12cb-4d0c-a0ad-88e3b8b8320e",
+      id: "5c0c89df-0922-4731-9167-709b52285f02",
       source: "naip",
       capture_date: "2013-07-16",
       cog_url:
@@ -588,9 +630,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_1_20130716_20130917",
       stac_collection: "naip",
+      scene_key: "3dbb00169e52a68d",
     },
     {
-      id: "6f78a057-3046-40db-8aab-4e865afe75f8",
+      id: "7fdcac16-3c75-4f1f-862b-e32f7e7399a4",
       source: "landsat",
       capture_date: "2013-09-26",
       cog_url:
@@ -603,9 +646,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.01,
       stac_item_id: "LC08_L2SP_033032_20130926_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "b768d2622a89b563",
     },
     {
-      id: "84b3585d-f15f-4aa5-90b5-18e2c9cc6566",
+      id: "db846c57-4e46-42cd-a2ac-2081644ecebb",
       source: "landsat",
       capture_date: "2014-11-16",
       cog_url:
@@ -618,27 +662,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.06,
       stac_item_id: "LC08_L2SP_033033_20141116_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "a4c3c4abd14a4773",
     },
     {
-      id: "58dccaf5-5075-4714-b636-978332534557",
-      source: "sentinel2",
-      capture_date: "2015-08-21",
-      cog_url:
-        "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/13/T/EE/2015/08/21/S2A_MSIL2A_20150821T180236_N0212_R141_T13TEE_20210412T001908.SAFE/GRANULE/L2A_T13TEE_A000853_20150821T180238/IMG_DATA/R10m/T13TEE_20150821T180236_TCI_10m.tif?<SAS-REDACTED>",
-      additional_cog_urls: null,
-      bbox: [
-        -104.95142268372466, 39.65791787541492, -103.9949801564664,
-        40.648649039388,
-      ],
-      thumbnail_url:
-        "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=sentinel-2-l2a&item=S2A_MSIL2A_20150821T180236_R141_T13TEE_20210412T001908&assets=visual&asset_bidx=visual%7C1%2C2%2C3&nodata=0&format=png&max_size=128",
-      resolution_m: 10.0,
-      cloud_cover_pct: 0.104538,
-      stac_item_id: "S2A_MSIL2A_20150821T180236_R141_T13TEE_20210412T001908",
-      stac_collection: "sentinel-2-l2a",
-    },
-    {
-      id: "9cee050e-a9c2-4d6d-bfa1-072118e162ac",
+      id: "eb49bc04-9fe3-40a3-ae5b-054c4e72be70",
       source: "naip",
       capture_date: "2015-09-10",
       cog_url:
@@ -651,9 +678,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_1_20150910_20151102",
       stac_collection: "naip",
+      scene_key: "17b9f2802f1b4fd0",
     },
     {
-      id: "8d596e32-142b-41ae-95ce-601071d506b8",
+      id: "a9a6add9-4a5b-4877-99f1-c1408dc00ba4",
       source: "landsat",
       capture_date: "2015-11-03",
       cog_url:
@@ -666,9 +694,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.04,
       stac_item_id: "LC08_L2SP_033032_20151103_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "5a99dcd655100516",
     },
     {
-      id: "4409d384-22d1-4882-87ae-16b00fba0180",
+      id: "aaaa759d-9215-46b2-8903-015076365fef",
       source: "sentinel2",
       capture_date: "2015-12-16",
       cog_url:
@@ -681,9 +710,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.001751,
       stac_item_id: "S2A_MSIL2A_20151216T175252_R098_T13TEE_20210526T043020",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "dc0c31149379cfc9",
     },
     {
-      id: "31f4d350-93bb-4e02-9854-549e006125da",
+      id: "7257b65f-7774-4f06-a562-ea41b32495be",
       source: "landsat",
       capture_date: "2016-10-20",
       cog_url:
@@ -696,9 +726,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.02,
       stac_item_id: "LC08_L2SP_033033_20161020_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "e65afb3199985774",
     },
     {
-      id: "8a23136c-3963-4d9b-afb0-e16650d5ba58",
+      id: "9002bea7-55c5-436a-aec9-1158dadfa4b2",
       source: "sentinel2",
       capture_date: "2016-11-10",
       cog_url:
@@ -714,9 +745,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.088098,
       stac_item_id: "S2A_MSIL2A_20161110T175252_R098_T13TEE_20210414T034820",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "dd02e396bca66019",
     },
     {
-      id: "e66efd2a-60c0-424b-a153-6912b27be5a5",
+      id: "b163ae56-c777-4ab0-a531-98fbe09ac0ee",
       source: "naip",
       capture_date: "2017-09-02",
       cog_url:
@@ -729,9 +761,10 @@ export const imageryStapleton = {
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_1_20170902_20171017",
       stac_collection: "naip",
+      scene_key: "3f223bcea65669c8",
     },
     {
-      id: "ad6d1790-00f4-4ceb-9e77-bb5495d9a551",
+      id: "71016f80-4550-4a82-ae67-cc11794e9f3e",
       source: "landsat",
       capture_date: "2017-09-21",
       cog_url:
@@ -744,9 +777,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LC08_L2SP_033033_20170921_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "a95b1a9243995ba2",
     },
     {
-      id: "e3369c54-9a5b-4297-ab61-bec480700fb2",
+      id: "2f521b94-205d-404b-b86c-8fc9e8908c38",
       source: "sentinel2",
       capture_date: "2017-11-30",
       cog_url:
@@ -762,9 +796,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.100305,
       stac_item_id: "S2B_MSIL2A_20171130T174659_R098_T13TEE_20201014T231309",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "5a515ce0d1840b21",
     },
     {
-      id: "119194ae-64de-4d32-8933-cd53a205b37b",
+      id: "ea9f79f5-9b1f-408e-8854-b6fe9136d11a",
       source: "landsat",
       capture_date: "2018-09-15",
       cog_url:
@@ -777,9 +812,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.03,
       stac_item_id: "LC08_L2SP_034032_20180915_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "f85f1a449d98af83",
     },
     {
-      id: "24f1d300-1a9e-4407-9e1a-066c3bc8193d",
+      id: "919a90d9-6054-4bf7-8d80-b3f6b96253d4",
       source: "sentinel2",
       capture_date: "2018-12-18",
       cog_url:
@@ -792,9 +828,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.109537,
       stac_item_id: "S2B_MSIL2A_20181218T175739_R141_T13TEE_20201008T111706",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "992991f51624e563",
     },
     {
-      id: "fa3b8f57-20aa-4030-a109-b9acf54d8890",
+      id: "16857fab-0f35-452b-9012-ae55c9668756",
       source: "naip",
       capture_date: "2019-08-03",
       cog_url:
@@ -803,13 +840,14 @@ export const imageryStapleton = {
       bbox: [-104.939934, 39.748144, -104.872509, 39.814369],
       thumbnail_url:
         "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=naip&item=co_m_3910409_se_13_060_20190803_20191121&assets=image&asset_bidx=image%7C1%2C2%2C3&format=png&max_size=128",
-      resolution_m: 1.0,
+      resolution_m: 0.6,
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_060_20190803_20191121",
       stac_collection: "naip",
+      scene_key: "2aab0c7515256f47",
     },
     {
-      id: "b3b456b7-a400-46e4-b7e4-08d708d2a9d7",
+      id: "f8f44b25-5cf8-436a-b21e-ba1dfbcfe81c",
       source: "landsat",
       capture_date: "2019-10-13",
       cog_url:
@@ -822,9 +860,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.04,
       stac_item_id: "LC08_L2SP_033033_20191013_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "bad54c921c839b7c",
     },
     {
-      id: "f085dedb-5018-48f9-adfe-6a67a2d6b29a",
+      id: "4d4248a1-17ab-4173-b0eb-4790e12fd18f",
       source: "sentinel2",
       capture_date: "2019-11-18",
       cog_url:
@@ -837,9 +876,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.090079,
       stac_item_id: "S2A_MSIL2A_20191118T175631_R141_T13TEE_20201003T174115",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "be19ac0afccc83ff",
     },
     {
-      id: "b655cd11-80cc-4c21-8188-efff975a609f",
+      id: "bbf0026e-452e-4c4b-aac8-94dae8123de1",
       source: "landsat",
       capture_date: "2020-09-29",
       cog_url:
@@ -852,9 +892,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.01,
       stac_item_id: "LC08_L2SP_033033_20200929_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "d3776c9799795446",
     },
     {
-      id: "11d6e27d-1290-41fb-acbe-cb7c197eafa0",
+      id: "5d96d16a-fc6a-4852-be3f-ef5d5fa27503",
       source: "sentinel2",
       capture_date: "2020-11-27",
       cog_url:
@@ -870,9 +911,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.618522,
       stac_item_id: "S2B_MSIL2A_20201127T175709_R141_T13TEE_20201128T162535",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "e845b230fa8b2289",
     },
     {
-      id: "ae9dbf82-a858-4e21-b9e4-aa2581ef2cd8",
+      id: "d908f8bb-9c86-411b-b6f4-796624d4ca38",
       source: "naip",
       capture_date: "2021-07-28",
       cog_url:
@@ -881,13 +923,14 @@ export const imageryStapleton = {
       bbox: [-104.939934, 39.748144, -104.872509, 39.814369],
       thumbnail_url:
         "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=naip&item=co_m_3910409_se_13_060_20210728&assets=image&asset_bidx=image%7C1%2C2%2C3&format=png&max_size=128",
-      resolution_m: 1.0,
+      resolution_m: 0.6,
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_060_20210728",
       stac_collection: "naip",
+      scene_key: "eb72f52b9db57aba",
     },
     {
-      id: "d395de29-1f9e-44dd-af0b-3340b0cb476f",
+      id: "82ba6f31-5eae-4c01-9218-ddbceec3b490",
       source: "landsat",
       capture_date: "2021-11-07",
       cog_url:
@@ -900,9 +943,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.1,
       stac_item_id: "LC09_L2SP_033033_20211107_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "ea723197fff1709f",
     },
     {
-      id: "49087f18-9f25-4aa0-aa4e-ac72ff19d1da",
+      id: "4240f54f-66b8-473a-aaaa-3d830a3fb880",
       source: "sentinel2",
       capture_date: "2021-12-02",
       cog_url:
@@ -915,9 +959,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.179785,
       stac_item_id: "S2B_MSIL2A_20211202T175719_R141_T13TEE_20211203T065332",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "cab7ffeba95a07d6",
     },
     {
-      id: "d47b6636-6c81-42d7-9e87-86d1ee8da611",
+      id: "59bd8205-e6a9-4d4f-8aa7-5bb8e9bae6e0",
       source: "sentinel2",
       capture_date: "2022-11-22",
       cog_url:
@@ -930,9 +975,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.015899,
       stac_item_id: "S2A_MSIL2A_20221122T175641_R141_T13TDE_20221123T050707",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "3072ad1594443d7a",
     },
     {
-      id: "f7641778-5627-4ef9-a5f5-7f530550ccc6",
+      id: "78a33374-3b81-4d57-b6b5-f9e93ca3f2ab",
       source: "landsat",
       capture_date: "2022-11-30",
       cog_url:
@@ -945,9 +991,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.05,
       stac_item_id: "LC09_L2SP_033032_20221130_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "fbe6f47ed8967ae8",
     },
     {
-      id: "d5ae0ebe-a860-4e8f-aa9f-ec036e97fbb2",
+      id: "b60c677f-d771-4ac8-b266-82e25a0a0648",
       source: "naip",
       capture_date: "2023-09-25",
       cog_url:
@@ -956,13 +1003,14 @@ export const imageryStapleton = {
       bbox: [-104.941059, 39.747242, -104.871375, 39.815256],
       thumbnail_url:
         "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=naip&item=co_m_3910409_se_13_030_20230925_20240104&assets=image&asset_bidx=image%7C1%2C2%2C3&format=png&max_size=128",
-      resolution_m: 1.0,
+      resolution_m: 0.3,
       cloud_cover_pct: null,
       stac_item_id: "co_m_3910409_se_13_030_20230925_20240104",
       stac_collection: "naip",
+      scene_key: "6172de1bf50f6d68",
     },
     {
-      id: "e6773a67-b16f-4676-8b39-21d038debd73",
+      id: "2b829e0b-bb9b-4809-a281-8f227d2359b1",
       source: "landsat",
       capture_date: "2023-10-16",
       cog_url:
@@ -978,9 +1026,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.01,
       stac_item_id: "LC09_L2SP_033033_20231016_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "8a6702fb4cccb493",
     },
     {
-      id: "7a00e4c3-3094-4bed-a613-235a68dcb284",
+      id: "b92e2fbb-e7f1-463c-9b08-74e1fd2b2290",
       source: "sentinel2",
       capture_date: "2023-12-17",
       cog_url:
@@ -993,9 +1042,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.002362,
       stac_item_id: "S2A_MSIL2A_20231217T175741_R141_T13TDE_20231220T075806",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "819faab0823d0433",
     },
     {
-      id: "c866f191-6f69-4ced-94e3-0c3f7b2255c3",
+      id: "753674e3-9a20-4cd9-99d5-69c72d38d801",
       source: "landsat",
       capture_date: "2024-10-02",
       cog_url:
@@ -1011,9 +1061,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.0,
       stac_item_id: "LC09_L2SP_033033_20241002_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "fdfb42203677e569",
     },
     {
-      id: "17cf1351-8648-4baa-ae27-094eba6ce166",
+      id: "154f354f-2465-4def-a208-8b058a56139c",
       source: "sentinel2",
       capture_date: "2024-12-06",
       cog_url:
@@ -1026,9 +1077,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.00252,
       stac_item_id: "S2B_MSIL2A_20241206T175639_R141_T13TEE_20241206T211053",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "96bb52814424b386",
     },
     {
-      id: "d62efd23-fbd7-4e77-b584-4d336f6437d6",
+      id: "d4523269-32e4-43eb-885b-d7fd3c3c3b59",
       source: "landsat",
       capture_date: "2025-09-27",
       cog_url:
@@ -1044,9 +1096,10 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.04,
       stac_item_id: "LC08_L2SP_033032_20250927_02_T1",
       stac_collection: "landsat-c2-l2",
+      scene_key: "c024b6df8875d9e5",
     },
     {
-      id: "7333303c-0b4b-4cf7-9e50-dcde8e4be4a4",
+      id: "eecc35bd-3fd1-40e1-b201-c0e0d38593ac",
       source: "sentinel2",
       capture_date: "2025-11-13",
       cog_url:
@@ -1059,39 +1112,43 @@ export const imageryStapleton = {
       cloud_cover_pct: 0.00069,
       stac_item_id: "S2C_MSIL2A_20251113T174611_R098_T13TEE_20251113T204309",
       stac_collection: "sentinel-2-l2a",
+      scene_key: "7448b02ae98dfbd4",
     },
     {
-      id: "473ec009-e337-43fc-8b55-c3ebaca57612",
-      source: "sentinel2",
-      capture_date: "2026-07-11",
+      id: "cf54f21d-2b18-483e-bacd-c1eb852968b4",
+      source: "landsat",
+      capture_date: "2026-08-05",
       cog_url:
-        "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/13/T/EE/2026/07/11/S2C_MSIL2A_20260711T173901_N0512_R098_T13TEE_20260711T223155.SAFE/GRANULE/L2A_T13TEE_A009649_20260711T174522/IMG_DATA/R10m/T13TEE_20260711T173901_TCI_10m.tif?<SAS-REDACTED>",
+        "https://planetarycomputer.microsoft.com/api/stac/v1/collections/landsat-c2-l2/items/LC09_L2SP_033033_20260805_02_T1",
+      additional_cog_urls: null,
+      bbox: [
+        -106.05265040209255, 37.83103489005537, -103.3446244639239,
+        39.95429510994463,
+      ],
+      thumbnail_url:
+        "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=landsat-c2-l2&item=LC09_L2SP_033033_20260805_02_T1&assets=red&assets=green&assets=blue&color_formula=gamma+RGB+2.7%2C+saturation+1.5%2C+sigmoidal+RGB+15+0.55&format=png&max_size=128",
+      resolution_m: 30.0,
+      cloud_cover_pct: 0.05,
+      stac_item_id: "LC09_L2SP_033033_20260805_02_T1",
+      stac_collection: "landsat-c2-l2",
+      scene_key: "6fb04d5abaa28390",
+    },
+    {
+      id: "b035b3d0-a7b1-45ae-9aee-1b401225dd67",
+      source: "sentinel2",
+      capture_date: "2026-08-20",
+      cog_url:
+        "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/13/T/EE/2026/08/20/S2C_MSIL2A_20260820T173901_N0512_R098_T13TEE_20260820T223509.SAFE/GRANULE/L2A_T13TEE_A010221_20260820T174731/IMG_DATA/R10m/T13TEE_20260820T173901_TCI_10m.tif?<SAS-REDACTED>",
       additional_cog_urls: null,
       bbox: [-105.0002366, 39.6545573, -103.7016593, 40.6508565],
       thumbnail_url:
-        "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=sentinel-2-l2a&item=S2C_MSIL2A_20260711T173901_R098_T13TEE_20260711T223155&assets=visual&asset_bidx=visual%7C1%2C2%2C3&nodata=0&format=png&max_size=128",
+        "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=sentinel-2-l2a&item=S2C_MSIL2A_20260820T173901_R098_T13TEE_20260820T223509&assets=visual&asset_bidx=visual%7C1%2C2%2C3&nodata=0&format=png&max_size=128",
       resolution_m: 10.0,
       cloud_cover_pct: 0.000206,
-      stac_item_id: "S2C_MSIL2A_20260711T173901_R098_T13TEE_20260711T223155",
+      stac_item_id: "S2C_MSIL2A_20260820T173901_R098_T13TEE_20260820T223509",
       stac_collection: "sentinel-2-l2a",
-    },
-    {
-      id: "910f993e-7296-4b3a-b5b6-f9aedd996c8a",
-      source: "landsat",
-      capture_date: "2026-07-20",
-      cog_url:
-        "https://planetarycomputer.microsoft.com/api/stac/v1/collections/landsat-c2-l2/items/LC09_L2SP_033032_20260720_02_T1",
-      additional_cog_urls: null,
-      bbox: [
-        -105.62332380159364, 39.25375491798286, -102.86073068686449,
-        41.38707508201714,
-      ],
-      thumbnail_url:
-        "https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=landsat-c2-l2&item=LC09_L2SP_033032_20260720_02_T1&assets=red&assets=green&assets=blue&color_formula=gamma+RGB+2.7%2C+saturation+1.5%2C+sigmoidal+RGB+15+0.55&format=png&max_size=128",
-      resolution_m: 30.0,
-      cloud_cover_pct: 0.12,
-      stac_item_id: "LC09_L2SP_033032_20260720_02_T1",
-      stac_collection: "landsat-c2-l2",
+      scene_key: "425ae5c30f3bd276",
     },
   ],
+  withheld: 0,
 } as const;

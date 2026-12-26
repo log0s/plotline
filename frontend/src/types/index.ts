@@ -29,6 +29,21 @@ export interface GeocodeResponse {
   census_tract: string | null;
   is_new: boolean;
   timeline_request_id: string | null;
+  refresh_request_id?: RefreshRequestId;
+}
+
+/**
+ * The run in flight above the finished run the page follows: a backfill or a
+ * requeue. The page polls it and loads its data again when it ends.
+ *
+ * Optional, not just nullable: the page and the API deploy at different
+ * times, and an API from before the field sends no such key at all.
+ */
+export type RefreshRequestId = string | null;
+
+export interface TriggerTimelineResponse {
+  timeline_request_id: string;
+  refresh_request_id?: RefreshRequestId;
 }
 
 export interface ParcelResponse {
@@ -52,13 +67,19 @@ export interface ImagerySnapshot {
   source: ImagerySource;
   capture_date: string; // ISO date string "YYYY-MM-DD"
   cog_url: string;
-  additional_cog_urls: string[] | null;
+  // One entry per stored mosaic tile, in stored order: entry N-1 is the tile
+  // `?cog=N` renders. Null where a tile could not be signed. Never filter the
+  // list before numbering it.
+  additional_cog_urls: (string | null)[] | null;
   bbox: [number, number, number, number] | null; // [w, s, e, n]
   thumbnail_url: string | null;
   resolution_m: number | null;
   cloud_cover_pct: number | null;
   stac_item_id: string;
   stac_collection: string;
+  // Names the picture behind `id`. A re-run can replace a row's scene and
+  // keep its id, so this is what says the row changed.
+  scene_key: string | null;
 }
 
 /** Whether the source's provider was the authority for this address at all.
@@ -108,6 +129,9 @@ export interface TimelineRequest {
 export interface ImageryListResponse {
   parcel_id: string;
   snapshots: ImagerySnapshot[];
+  // Rows the parcel serves that are missing from `snapshots` because they
+  // could not be prepared for this answer. 0 when nothing was left out.
+  withheld: number;
 }
 
 // ── Demographics / Census types ───────────────────────────────────────────────
@@ -116,6 +140,9 @@ export interface CensusSnapshot {
   year: number;
   dataset: "decennial" | "acs5";
   tract_fips: string;
+  // The area this row describes. Two rows describe the same area exactly
+  // when this matches; `tract_fips` can differ where the area did not.
+  geography: string;
   total_population: number | null;
   median_household_income: number | null;
   median_home_value: number | null;
