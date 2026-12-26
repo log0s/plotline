@@ -99,6 +99,24 @@ def test_a_sheet_with_no_readable_extent_is_not_selected(bounding_box: object) -
     assert _selected_ids([sheet]) == []
 
 
+def test_the_sheets_turned_away_are_named_by_decade() -> None:
+    """Delete-the-fix for the reconcile's evidence: these ids are what lets a
+    run remove a wrong card already stored."""
+    items = [
+        _sheet("next-door-1955", "1955-01-01", _NEXT_DOOR),
+        _sheet("next-door-1958", "1958-01-01", _NEXT_DOOR),
+        _sheet("over-1957", "1957-01-01", _OVER),
+        _sheet("next-door-1963", "1963-01-01", _NEXT_DOOR),
+        _sheet("", "1971-01-01", _NEXT_DOOR),
+        _sheet("no-year", "", _NEXT_DOOR),
+    ]
+
+    assert usgs_topo.sheets_not_containing_point(items, _LAT, _LNG) == {
+        "1950s": {"next-door-1955", "next-door-1958"},
+        "1960s": {"next-door-1963"},
+    }
+
+
 # ── Cap-hit warning ──────────────────────────────────────────────────────────
 
 

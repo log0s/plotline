@@ -1594,7 +1594,8 @@ def reconcile_source_snapshots(
     ``suppressed`` is the one exception, and the only thing in the system
     that may say a served row is wrong. It maps a group key to the item ids
     **this run** positively identified as not servable — the tiles the NAIP
-    point-coverage gate rejected, or a selected item carrying no COG asset.
+    point-coverage gate rejected, the topo sheets that do not contain the
+    parcel, or a selected item carrying no COG asset.
     A row in one of those groups whose item id is named is deleted even
     though the group is absent from the selection.
 

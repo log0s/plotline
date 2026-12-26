@@ -92,6 +92,9 @@ REASONS: dict[str, frozenset[str]] = {
             "topo_no_source_id",
             "topo_no_geotiff_url",
             "topo_unparseable_date",
+            # A decade whose sheets all miss the parcel (NV-05). The topo
+            # counterpart of naip_no_point_coverage.
+            "topo_no_point_coverage",
         }
     ),
     OUTCOME_INDETERMINATE: frozenset(),

@@ -28,8 +28,10 @@ from app.services import usgs_topo as topo_service
 from app.services import year_ledger
 from app.services.imagery import (
     SELECTION_SCOPES,
+    SelectedScene,
     decode_group_key,
     encode_group_key,
+    reconcile_source_snapshots,
 )
 
 from .conftest import seed_served_scene
@@ -702,6 +704,105 @@ async def test_topo_serves_the_sheet_over_the_parcel_not_the_better_ranked_neigh
     )
 
     assert _served_topo_items(committing_db, parcel_id) == {"1950s": "OVER-1957"}
+
+
+def _store_topo_card(
+    factory: sessionmaker[Session], parcel_id: uuid.UUID, source_id: str, published: date
+) -> None:
+    """A card an earlier run stored, written the way a run writes it."""
+    with factory() as db:
+        reconcile_source_snapshots(
+            db,
+            parcel_id,
+            "usgs_topo",
+            [
+                SelectedScene(
+                    source="usgs_topo",
+                    collection="usgs-historical-topo",
+                    item_id=source_id,
+                    capture_date=published,
+                    cog_url=f"https://example.com/{source_id}.tif",
+                )
+            ],
+            scope="decade",
+        )
+        db.commit()
+
+
+@pytest.mark.asyncio
+async def test_topo_removes_the_stored_card_of_a_sheet_it_turned_away(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """NV-05, the other half. Delete-the-fix: `suppressed=rejected` in
+    `_search_and_persist_topo`.
+
+    The 1950s hold only the sheet next door, so the run selects nothing for
+    them, and a reconcile that is told nothing leaves an unselected period
+    alone. The owner's rule: the decade loses its card.
+    """
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    _store_topo_card(committing_db, parcel_id, "NEXT-DOOR-1955", date(1955, 1, 1))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [
+            _topo_product("NEXT-DOOR-1955", "1955-01-01", _SHEET_NEXT_DOOR),
+            _topo_product("ALSO-NEXT-DOOR-1958", "1958-01-01", _SHEET_NEXT_DOOR),
+            _topo_product("OVER-1963", "1963-01-01"),
+        ],
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {"1960s": "OVER-1963"}
+    row = _ledger_rows(committing_db)[("usgs_topo", "1950s")]
+    assert (row["outcome"], row["reason"]) == ("suppressed", "topo_no_point_coverage")
+    assert row["detail"] == (
+        "no sheet in the response contains the parcel: ALSO-NEXT-DOOR-1958, NEXT-DOOR-1955"
+    )
+
+
+@pytest.mark.asyncio
+async def test_topo_replaces_a_stored_neighbour_when_the_decade_has_a_sheet_over_the_parcel(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """The decade keeps its card and its row; only the sheet changes. No
+    suppressed row is written for a decade that was served."""
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    _store_topo_card(committing_db, parcel_id, "NEXT-DOOR-1955", date(1955, 1, 1))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [
+            _topo_product("NEXT-DOOR-1955", "1955-01-01", _SHEET_NEXT_DOOR),
+            _topo_product("OVER-1957", "1957-01-01", extent="15 x 15 minute"),
+        ],
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {"1950s": "OVER-1957"}
+    assert _ledger_rows(committing_db)[("usgs_topo", "1950s")]["outcome"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_topo_keeps_a_stored_card_the_response_does_not_name(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """The delete is a statement about a sheet, not about a decade. A stored
+    sheet the response did not return was not looked at, so it is not
+    condemned by the neighbours that were."""
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    _store_topo_card(committing_db, parcel_id, "NOT-RETURNED-1952", date(1952, 1, 1))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [_topo_product("NEXT-DOOR-1955", "1955-01-01", _SHEET_NEXT_DOOR)],
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {"1950s": "NOT-RETURNED-1952"}
 
 
 @pytest.mark.asyncio

@@ -184,6 +184,26 @@ def select_topo_items(
     return selected
 
 
+def sheets_not_containing_point(
+    items: list[dict[str, object]], lat: float, lng: float
+) -> dict[str, set[str]]:
+    """Decade -> the source ids of the sheets ``select_topo_items`` turned away.
+
+    These are what the run may say about a card already stored: a served
+    sheet named here does not contain the parcel, whatever else the response
+    held for its decade. A sheet with no id or no year cannot name a stored
+    row and is left out.
+    """
+    rejected: dict[str, set[str]] = defaultdict(set)
+    for item in items:
+        year = _publication_year(item)
+        source_id = extract_source_id(item)
+        if year is None or not source_id or sheet_contains_point(item, lat, lng):
+            continue
+        rejected[encode_group_key("decade", year)].add(source_id)
+    return dict(rejected)
+
+
 def extract_geotiff_url(item: dict[str, object]) -> str | None:
     """Extract the GeoTIFF download URL from a TNM product item."""
     urls = item.get("urls")

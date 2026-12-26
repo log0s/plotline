@@ -848,6 +848,25 @@ async def _search_and_persist_topo(
 
     raw_items = search.items
     selected = topo_service.select_topo_items(raw_items, lat, lng)
+    # The sheets the selector turned away, by decade. Carried to the
+    # reconcile as ids, as the NAIP gate's are: filtering alone stops new
+    # wrong cards, and the reconcile never deletes a period this run did not
+    # select, so a neighbouring sheet stored by an earlier run would stay.
+    rejected = topo_service.sheets_not_containing_point(raw_items, lat, lng)
+    selected_decades = {
+        imagery_service.encode_group_key("decade", year)
+        for item in selected
+        if (year := topo_service.extract_publication_date(item)) is not None
+    }
+    for decade, sheet_ids in sorted(rejected.items()):
+        if decade in selected_decades:
+            continue
+        ledger.record(
+            decade,
+            "suppressed",
+            "topo_no_point_coverage",
+            f"no sheet in the response contains the parcel: {', '.join(sorted(sheet_ids))}",
+        )
 
     if search.truncated:
         ledger.record(
@@ -983,6 +1002,7 @@ async def _search_and_persist_topo(
             source_name,
             selected_refs,
             scope="decade",
+            suppressed=rejected,
         )
         db.commit()
 
