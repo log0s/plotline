@@ -1957,6 +1957,31 @@ def test_aggregate_request_status_complete_and_failed() -> None:
     assert aggregate_request_status([]) == ("complete", [])
 
 
+def test_a_request_whose_every_attempted_source_failed_is_failed() -> None:
+    """NV-09: five failed sources and one skipped is not a timeline with a gap.
+
+    Delete-the-fix: count skipped tasks in the total and the first assertion
+    reads ``partial``.
+    """
+    from app.services.imagery import aggregate_request_status
+
+    five_failed = [(s, "failed") for s in ("naip", "landsat", "sentinel2", "usgs_topo", "census")]
+
+    assert aggregate_request_status([*five_failed, ("property", "skipped")]) == (
+        "failed",
+        [source for source, _ in five_failed],
+    )
+    # Skipped is still not a failure, alone or beside a success.
+    assert aggregate_request_status([("property", "skipped")]) == ("complete", [])
+    assert aggregate_request_status([("naip", "complete"), ("property", "skipped")]) == (
+        "complete",
+        [],
+    )
+    assert aggregate_request_status(
+        [("naip", "failed"), ("landsat", "complete"), ("property", "skipped")]
+    ) == ("partial", ["naip"])
+
+
 def test_aggregate_request_status_treats_a_partial_task_as_degraded() -> None:
     """A property task that lost some of its county queries holes the request.
 

@@ -599,7 +599,7 @@ def aggregate_request_status(tasks: Iterable[tuple[str, str]]) -> tuple[str, lis
       self-running could see any of it. ``partial`` is terminal and serving —
       a timeline with a hole in it, not an error, and readers must not render
       it as one.
-    * ``failed``   — every task failed.
+    * ``failed``   — every attempted task failed.
 
     A request with no task rows stays ``complete``: the old behaviour, and
     the only honest reading of "nothing was attempted and nothing broke".
@@ -608,6 +608,11 @@ def aggregate_request_status(tasks: Iterable[tuple[str, str]]) -> tuple[str, lis
     have no row here at all. A ``not_covered`` property task is skipped for
     the same reason: the county was never the authority for that address.
 
+    Nor is ``skipped`` an attempt (NV-09). Five failed sources beside one
+    skipped read ``partial`` while skipped tasks were in the total, so the
+    request was reused and its gaps waited for a backfill. Only ``failed``
+    gets a fresh run at the next visit.
+
     A ``partial`` task (0014, property only) counts as a failed one *for the
     partial computation*: it has a known hole, so the request has a known
     hole and must not read ``complete``. It does not count as failed for the
@@ -615,12 +620,10 @@ def aggregate_request_status(tasks: Iterable[tuple[str, str]]) -> tuple[str, lis
     data, and calling the whole request ``failed`` would be the mirror image
     of the defect this function exists to fix.
     """
-    pairs = list(tasks)
-    if not pairs:
-        return "complete", []
-    failed = [source for source, status in pairs if status == "failed"]
-    degraded = [source for source, status in pairs if status in ("failed", "partial")]
-    if len(failed) == len(pairs):
+    attempted = [(source, status) for source, status in tasks if status != "skipped"]
+    failed = [source for source, status in attempted if status == "failed"]
+    degraded = [source for source, status in attempted if status in ("failed", "partial")]
+    if attempted and len(failed) == len(attempted):
         return "failed", failed
     if degraded:
         return "partial", degraded
