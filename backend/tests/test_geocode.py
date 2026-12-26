@@ -1324,3 +1324,42 @@ async def test_lookup_tract_at_vintage_404_is_terminal_no_retry() -> None:
     assert route.call_count == 1
     assert isinstance(exc_info.value.__cause__, httpx.HTTPStatusError)
     assert exc_info.value.__cause__.response.status_code == 404
+
+
+# ── ZIP at a point (SP-2's repair) ───────────────────────────────────────────
+
+_ZCTA = "2020 Census ZIP Code Tabulation Areas"
+
+
+async def _zip_at_point_with(geographies: dict[str, Any]) -> str | None:
+    import respx
+
+    from app.config import get_settings
+    from app.services.geocoder import zip_at_point
+
+    with respx.mock:
+        route = respx.get("https://geocoding.geo.census.gov/geocoder/geographies/coordinates").mock(
+            return_value=httpx.Response(200, json={"result": {"geographies": geographies}})
+        )
+        found = await zip_at_point(38.8468, -76.9275, get_settings())
+    assert route.calls.last.request.url.params["layers"] == _ZCTA
+    return found
+
+
+@pytest.mark.asyncio
+async def test_zip_at_point_reads_the_zip_code_area() -> None:
+    assert await _zip_at_point_with({_ZCTA: [{"ZCTA5": "20746", "GEOID": "20746"}]}) == "20746"
+
+
+@pytest.mark.asyncio
+async def test_zip_at_point_is_none_where_the_census_has_no_geography() -> None:
+    """Open desert lies in no ZIP code area; the Census answers with ``{}``."""
+    assert await _zip_at_point_with({}) is None
+
+
+@pytest.mark.asyncio
+async def test_zip_at_point_without_its_layer_is_an_outage_not_no_zip() -> None:
+    """Asked for a layer name it does not know, the Census answers with its
+    default layers (read 2026-12-26). That is not "no ZIP here"."""
+    with pytest.raises(GeocoderUnavailableError):
+        await _zip_at_point_with({"States": [{"BASENAME": "Maryland"}]})

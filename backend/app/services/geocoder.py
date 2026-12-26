@@ -32,6 +32,14 @@ _VINTAGE = "Current_Current"
 # Maximum number of attempts before giving up.
 _MAX_ATTEMPTS = 3
 
+_COORDINATES_URL = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
+
+# The layer is named for its census. Asked for a name it does not know, the
+# Census answers with its default layers and no error (read 2026-12-26), so a
+# renamed layer shows up as an answer without this key. zip_at_point treats
+# that as an outage, never as "no ZIP here".
+_ZCTA_LAYER = "2020 Census ZIP Code Tabulation Areas"
+
 # Retry policy for `lookup_tract_at_vintage`, mirroring census.py's N2 policy
 # (commit 8a86fad): a status worth asking again about is a 5xx, not a 4xx — a
 # 404 is a settled "no such resource," not an outage. Deliberately narrower
@@ -335,7 +343,7 @@ async def reverse_geocode(
     Raises:
         GeocoderUnavailableError: Census API unreachable after retries.
     """
-    url = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
+    url = _COORDINATES_URL
     params: dict[str, str] = {
         "x": str(longitude),
         "y": str(latitude),
@@ -418,7 +426,10 @@ async def reverse_geocode(
 
 
 async def _vintage_get_with_retry(
-    client: httpx.AsyncClient, url: str, params: dict[str, str]
+    client: httpx.AsyncClient,
+    url: str,
+    params: dict[str, str],
+    label: str = "Vintage tract lookup",
 ) -> httpx.Response:
     """GET the vintage tract lookup, retrying transient failures within a budget.
 
@@ -445,15 +456,13 @@ async def _vintage_get_with_retry(
             last_transport = exc
             last_status = None
         except httpx.RequestError as exc:
-            raise GeocoderUnavailableError(f"Vintage tract lookup error: {_describe(exc)}") from exc
+            raise GeocoderUnavailableError(f"{label} error: {_describe(exc)}") from exc
         else:
             if response.status_code not in _VINTAGE_RETRYABLE_STATUSES:
                 try:
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:
-                    raise GeocoderUnavailableError(
-                        f"Vintage tract lookup error: {_describe(exc)}"
-                    ) from exc
+                    raise GeocoderUnavailableError(f"{label} error: {_describe(exc)}") from exc
                 return response
             last_status = response.status_code
             last_response = response
@@ -469,6 +478,7 @@ async def _vintage_get_with_retry(
             logger.warning(
                 "Vintage tract lookup retry exceeds the request budget, giving up",
                 extra={
+                    "lookup": label,
                     "vintage": params.get("vintage"),
                     "attempt": attempt + 1,
                     "wait_s": wait,
@@ -481,6 +491,7 @@ async def _vintage_get_with_retry(
         logger.warning(
             "Vintage tract lookup failed; retrying",
             extra={
+                "lookup": label,
                 "vintage": params.get("vintage"),
                 "attempt": attempt + 1,
                 "wait_s": wait,
@@ -493,14 +504,14 @@ async def _vintage_get_with_retry(
 
     if last_transport is not None:
         raise GeocoderUnavailableError(
-            f"Vintage tract lookup error: {_describe(last_transport)}"
+            f"{label} error: {_describe(last_transport)}"
         ) from last_transport
 
     assert last_status is not None and last_response is not None
     try:
         last_response.raise_for_status()
     except httpx.HTTPStatusError as exc:
-        raise GeocoderUnavailableError(f"Vintage tract lookup error: {_describe(exc)}") from exc
+        raise GeocoderUnavailableError(f"{label} error: {_describe(exc)}") from exc
     raise AssertionError("unreachable: raise_for_status must raise for a retryable status")
 
 
@@ -528,7 +539,7 @@ async def lookup_tract_at_vintage(
             stored tract — Z6: a wrong tract silently written as `ok` is worse
             than a `failed` row the ledger can retry.
     """
-    url = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
+    url = _COORDINATES_URL
     params: dict[str, str] = {
         "x": str(longitude),
         "y": str(latitude),
@@ -571,3 +582,40 @@ async def lookup_tract_at_vintage(
         return None
 
     return f"{state_fips}{county_fips}{tract_fips}"
+
+
+async def zip_at_point(latitude: float, longitude: float, settings: Settings) -> str | None:
+    """The ZIP code area a point lies in, or None where it lies in none.
+
+    Open desert lies in none, and the Census answers that with no geography
+    at all. An answer that holds other geographies and not this layer is not
+    that answer: it is a shape error.
+
+    Raises:
+        GeocoderUnavailableError: Census API unreachable after retries, a
+            terminal HTTP status, or a body this function cannot read.
+    """
+    params: dict[str, str] = {
+        "x": str(longitude),
+        "y": str(latitude),
+        "benchmark": _BENCHMARK,
+        "vintage": _VINTAGE,
+        "layers": _ZCTA_LAYER,
+        "format": "json",
+    }
+    if settings.census_api_key:
+        params["key"] = settings.census_api_key
+
+    logger.info("Looking up ZIP at point", extra={"lat": latitude, "lon": longitude})
+
+    async with httpx.AsyncClient(timeout=settings.census_geocoder_timeout) as client:
+        response = await _vintage_get_with_retry(client, _COORDINATES_URL, params, "ZIP lookup")
+
+    data = _parse_json(response, "Census ZIP lookup")
+    try:
+        geographies = data["result"]["geographies"]
+        if not geographies:
+            return None
+        return str(geographies[_ZCTA_LAYER][0]["ZCTA5"])
+    except _SHAPE_ERRORS as exc:
+        raise _shape_error("Census ZIP lookup", exc) from exc
