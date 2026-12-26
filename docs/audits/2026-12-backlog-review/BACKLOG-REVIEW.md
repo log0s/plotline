@@ -293,6 +293,8 @@ Typing a full address still works today when Photon is down, which is why this i
 > not shaped as Photon documents is a 502 too. *Later (2026-12-25): the message
 > is shown on the landing page only. `SearchInput.tsx` was outside the batch's
 > scope (STATUS.md SP-1).*
+> *Later (2026-12-26): deployed 04:55Z as `e9efd6d`. SP-1 is batch 8, by the
+> owner.*
 
 ### Batch 6: aerial mosaic gaps (R1, NAVY)
 

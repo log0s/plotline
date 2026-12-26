@@ -13,6 +13,33 @@ image show` gives `GH_SHA=1c65be3` on all three. The other four code commits
 and the docs commit are **committed, not pushed, not deployed**: N4 with L8
 (`a2f1609`), CA-11 (`72f3509`), CA-2 (`257f908`), CA-7 (`dfd3073`).
 
+*Later (2026-12-25, after the owner read this report). Everything marked
+"Later" below was added then; the rest is as first committed.*
+
+- *CA-5 got one more read, by the owner's leave, and is fixed: `b29055a`,
+  committed, not pushed. See "Item 8".*
+- *The owner's calls: the 524 Whittier sale is not deleted and `7096731a` is
+  not requeued. SP-1 goes to batch 8. SP-2 and SP-3 become a new batch,
+  "stored addresses", straight after this one. They are recorded in STATUS.md.*
+- *The counts that batch starts with are under "Stored addresses" below.*
+- *The deploy of `1c65be3` is set down as it happened under "The deploy of
+  `1c65be3`" below, and in STATUS.md as SP-8, with the second push.*
+- ***Deploy state, 2026-12-26T05:03Z: all seven fixes above are live.** A
+  second push, at 04:52:03Z, carried `a2f1609`, `72f3509`, `257f908`,
+  `dfd3073` and `e9efd6d`. The API and both worker machines show
+  `GH_SHA=e9efd6d`. This replaces the deploy state above.*
+- *Two commits wait for the push: `b29055a` (CA-5) and the docs commit that
+  adds these notes.*
+- *Backend at `b29055a`: 939 passed, 34 skipped in the compose container; 972
+  passed, 1 skipped with the whole repository mounted. `ruff` and `mypy`
+  clean. The frontend was not run again: no frontend file changed.*
+- *The steps, as they stand now. Push the two commits and confirm the deploy
+  (step 0); `<sha>` is the new HEAD. Run the recheck dry run and delete
+  nothing (step 1). Requeue `742fc436` alone (step 2). Steps 1 and 2 need
+  only `e9efd6d`, which is live, so they can also run before the push, with
+  `<sha>` as `e9efd6d`; CA-5 touches no production parcel. Step 3 has run and
+  the decision on its list belongs to "stored addresses".*
+
 Ids are the reconcile's (`../2026-12-reconcile/RECONCILE.md`), the backlog
 review's (`../2026-12-backlog-review/BACKLOG-REVIEW.md`) and batch 2's CA rows.
 New rows from this batch are SP-1 to SP-7 in
@@ -82,6 +109,11 @@ stored address has no quadrant.
 
 - Or leave it. Nothing removes a stored row, so the page keeps showing it.
 
+*Later (2026-12-25): the owner's call is to leave it. Run the dry run, pass no
+`--delete`. The row is probably right and the parcel's stored address is what
+is wrong (SP-4). The dry run lists this row from now on; a second row would be
+news.*
+
 The delete comes before the requeue, as in batch 2: a task's item count is
 every stored row (CA-8).
 
@@ -95,6 +127,31 @@ every stored row (CA-8).
 Items 7 and 8 affect no parcel: item 7 changed no behaviour and item 8 is not
 built. Full scope, not `--sources property`, because a property-only run leaves
 the page reading the old task row (AA6).
+
+*Later (2026-12-25), by the owner: only `742fc436` is requeued; the second
+row of the table above no longer applies. Detached on the machine as batch
+2's was, so a dropped client cannot hide the result (NORM-8). Dry run, which
+must pass the gate on `<sha>` and list one parcel, no unknown id:*
+
+```sh
+fly ssh console -a plotline-worker -C "python scripts/requeue_parcels.py --require-sha <sha> --dry-run 742fc436-6dc5-4820-a9b3-b67758f01f33"
+```
+
+*Then the real run, detached:*
+
+```sh
+setsid nohup sh -c 'python scripts/requeue_parcels.py --require-sha <sha> \
+  742fc436-6dc5-4820-a9b3-b67758f01f33 \
+  > /tmp/batch3-requeue.log 2>&1; echo $? > /tmp/batch3-requeue.rc' \
+  < /dev/null > /dev/null 2>&1 &
+```
+
+*The task-row read further down still works; it prints both parcels, and only
+`742fc436` will have a new request. CA-5 adds no parcel: no production parcel
+in San Jose is on a numbered street.*
+
+*As first committed, for two parcels. **Superseded by the owner's call: do not
+run these two.***
 
 Dry run:
 
@@ -157,6 +214,9 @@ rows have that shape. No production row does.
   counties.
 - **SP-3**: whether a typed address with no city should be geocoded at all.
 
+*Later (2026-12-25): all four are answered. CA-5 is read and fixed. SP-1 is
+batch 8. SP-2 and SP-3 are the "stored addresses" batch.*
+
 ## Per item
 
 "Fix removed" means the named change was reverted in place, the tests were
@@ -178,6 +238,7 @@ run, and the file was restored.
 | 6 | CA-2 | `257f908` | `implied_directions` has three states: `None` is not known, a set is a statement, and the empty set states that the Census leaves no direction off. New York County and DC state it. | `test_new_york_does_not_keep_a_direction_the_parcel_lacks`, `test_dc_does_not_keep_a_quadrant_the_parcel_lacks`, `test_no_extra_direction_is_kept_where_the_census_drops_none`, `test_which_counties_say_what_the_census_drops` | Statement removed from both adapters: 3 fail. Empty set read as unknown again: 3 fail. |
 | 7 | CA-7 | `dfd3073` | No behaviour change. The Census keeps W, so Denver's statement was right. The adapter's comment records the read. | `test_denver_keeps_a_west_parcel_on_its_own_street` pins the case. | Nothing to remove: the test passes before and after. |
 | 8 | CA-5 | none | Not built. | | |
+| 8 | CA-5, *later (2026-12-25)* | `b29055a` | The San Jose search puts the ordinal ending back on a numeric street name: `444 5` is sent as `444 5TH`. `with_ordinal` is new in `address_normalizer.py`. | `test_san_jose_searches_a_numbered_street_as_the_feed_spells_it`, against a stand-in feed that matches whole words; `test_with_ordinal` (13 cases) | Bare name restored: the first fails, 0 events. |
 
 `245 PARK AVE` now rejects `245 PARK AVENUE SOUTH`: the first CA-2 test above.
 
@@ -192,6 +253,7 @@ test answers Photon, the Census and the county feeds from a mock.
 | 6, DC | same, `4321 12th Pl NE, Washington, DC`, 04:30:40Z | `4321 12TH PL NE, WASHINGTON, DC, 20017`, 1 match |
 | 7, Denver | same, `1900 W 32nd Ave, Denver, CO`, 04:30:41Z | `1900 W 32ND AVE, DENVER, CO, 80211`, 1 match |
 | 8, San Jose | `datastore_search`, active permits, `q=5th & !5`, `plain=false`, `limit=20`, `fields=gx_location`, 04:30:47Z | `success: true`, `total: 0` |
+| 8, San Jose, *later* | same resource, `q=5TH`, `limit=5`, `fields=gx_location`, 04:56:29Z | `success: true`, `total: 71`; five rows, all `5TH ST` |
 
 One read backs each county's statement, as Denver's first statement was backed.
 It is a sample, not a proof, and each adapter says so in a comment marked
@@ -223,6 +285,39 @@ Rows back with `5TH ST` in `gx_location` show how the feed spells the street.
 If it spells it `5TH`, the fix is for the San Jose adapter to put the ordinal
 ending back on a numeric street name before searching. That fix is not built,
 because the spelling is not known.
+
+*Later (2026-12-26T04:56:29Z): that read was made, once, by the owner's leave.
+`total: 71`. The five rows:*
+
+```
+444 S 5TH ST  , SAN JOSE CA 95112-5644
+1058 S 5TH ST A , SAN JOSE CA 95112-3936
+106 N 5TH ST  , SAN JOSE CA 95112-5419
+1060 N 5TH ST  , SAN JOSE CA 95112-4413
+1063 N 5TH ST  , SAN JOSE CA 95112-4414
+```
+
+*These are permit sites from the city's public feed. The feed keeps the
+ordinal ending.*
+
+*What the read shows and what it does not. It shows the spelling. It does not
+show a search for `444 5` coming back empty; that would be a second read. The
+miss rests on how full text works: CKAN's `q` is PostgreSQL full text, which
+matches whole words. On the local PostgreSQL, `444 S 5TH ST` is found by
+`444 5TH` and not by `444 5`, under both the `english` and the `simple`
+configuration. So the old search found a numbered street only when the word
+`5` stood somewhere else in the row. The first read fits either way: no row
+held `5th` and `5` together, or every row did.*
+
+*I judged that broken and built the fix (`b29055a`). If San Jose's portal does
+match `5` to `5TH`, the fix changes nothing: `444 5TH` finds the same rows.
+The assumption is in a comment at the search.*
+
+*Same shape elsewhere: none. The other five searches are substring `LIKE`
+patterns (`'444 %5%'`), where the bare number is enough.*
+
+*Affected parcels: none in production. Its eight Santa Clara parcels are on
+named streets or outside San Jose.*
 
 ### Same shape elsewhere
 
@@ -411,6 +506,135 @@ Each was typed as a number and a street with no city. Four were followed 11 to
     listing once on the deployed worker, as a read for item 11.
 13. **No prediction is written.** Step 1 says what this session read and leaves
     the count to the dry run.
+
+*Later (2026-12-25):*
+
+14. **CA-5 is built on a mechanism, not on a read of the failure.** The
+    owner's condition was "if it shows the search is broken". The read shows
+    the spelling. That the bare number misses it was shown on the local
+    PostgreSQL. See "Item 8".
+15. **The stored-address counts cover two groups that were not asked for**:
+    the six Photon-named parcels and the 31 with no house number. Same read,
+    no extra cost, and it settles which six was meant.
+16. **This file was edited after its first commit**, by dated additions only.
+    Step 2's two-parcel commands stay in place, marked superseded.
+17. **The deploy state was written wrong twice.** Both times this session
+    wrote "not pushed" from memory, then found a push had happened, and
+    corrected the docs commit before it left the machine. See "The deploy of
+    `1c65be3`".
+
+## Stored addresses: what the next batch starts with
+
+*Later (2026-12-25), asked for by the owner.* Read-only, one transaction, all
+206 parcels with their stored property rows and their latest property task,
+2026-12-26T04:58Z. "Supported" means the county has an adapter. "Matches no
+property record" means the parcel holds no stored row and its last property
+run matched none.
+
+| Group | Parcels | In a supported county | Of those, match no property record |
+|---|---|---|---|
+| Typed or chip text as the normalized address | 43 | **11** | **4** |
+| Fragments the Census sent to another place (SP-3) | 6 | **0** | — |
+
+I took "the 6 fragments" to be SP-3's six. If the six Photon-named parcels
+were meant, their line is the first one below. Both lines below are extra,
+from the same read:
+
+| Group | Parcels | In a supported county | Of those, match no property record |
+|---|---|---|---|
+| A Photon display name with a house number | 6 | 2 | 2 |
+| No house number | 31 | 3 | 3 |
+
+**The 11 typed-text parcels in a supported county.** Every one last ran at
+2026-12-26T03:48Z or 03:50Z, in batch 2's requeue. Their addresses are already
+in `../2026-12-county-answers/WRITES.md`.
+
+| Parcel | County | Stored rows | Last run: returned | Matched | |
+|---|---|---|---|---|---|
+| `71d85fbd` | Denver | 34 | 34 | 34 | |
+| `c829ed3c` | DC | 10 | 15 | 10 | |
+| `189ff067` | Santa Clara | 1 | 1 | 1 | partial: 1 of 3 queries failed (CA-12) |
+| `7397388e` | Denver | 0 | 0 | 0 | **matches nothing** |
+| `742fc436` | Denver | 0 | 7 | 0 | **matches nothing**; CA-11, fixed, waits on the push and the requeue |
+| `2e34406d` | Denver | 1 | 1 | 1 | |
+| `8d9ee137` | DC | 0 | 5 | 0 | **matches nothing**; the five rows CA-1 deleted |
+| `7096731a` | DC | 1 | 1 | 1 | will match 0 once CA-2 is deployed (SP-4) |
+| `af8dcdf3` | Denver | 11 | 12 | 11 | |
+| `1074e64b` | New York | 7 | 82 | 11 | |
+| `2758a216` | Denver | 0 | 0 | 0 | **matches nothing** |
+
+- By county: Denver 6, DC 3, Santa Clara 1, New York 1.
+- The other 32 typed-text parcels are in 29 counties with no adapter. No
+  property record is asked for them.
+- The six SP-3 parcels are stored in Washington UT, Rock Island IL, Linn IA,
+  Douglas NE, Polk NC and Hampden MA. None has an adapter. Two have a twin
+  among the 11: `dba7f0bd` (Omaha) was followed by `8d9ee137` in DC, and
+  `af35715a` (Cedar Rapids) by `2e34406d` in Denver.
+- The two Photon-named ones: `7376e923` in Denver (0 returned) and `ebe38b44`
+  in Adams, whose task is skipped because Thornton is outside the adapter's
+  cover.
+- The three with no house number: `a3628fd4`, `2e30825d`, `09f35468`. Each is
+  asked of its county's feeds on every run and returns 0.
+
+Two things this does not say. A typed-text parcel that matches rows today may
+be matching on less than a full address: `7096731a` matched a row with no
+quadrant to check, and `1074e64b` matched 11 of 82. And "matches nothing" does
+not mean the feeds hold nothing for the place: `742fc436` returned 7 rows.
+
+## The deploy of `1c65be3`, as it happened, and the push after it
+
+*Later (2026-12-25), asked for by the owner.* Times are UTC, 2026-12-26.
+
+| Time | What happened | Source |
+|---|---|---|
+| 04:18:14 | Another session commits `c981160` (docs) in this checkout. | `git log` |
+| 04:22:03 | This session commits `e260b7f` (NV-03). | reflog |
+| 04:23:40 | This session commits `db5a6ed` (AA4). | reflog |
+| 04:24:57 | This session commits `1c65be3` (NV-23). | reflog |
+| 04:27:29 | `origin/main` moves from `1326710` to `1c65be3`, "update by push". Four commits: `c981160` and the three above. | this checkout's reflog for `origin/main` |
+| 04:27:32 | CI run 51896680486 starts. Actor: the owner's account, which every session here uses. | `gh` |
+| 04:28:12 | This session commits the autocomplete fix as `8a8d4d9`. Not carried: 43 seconds late. | reflog |
+| 04:28:59 | Tests pass. | `gh` |
+| 04:30:00 | `deploy-worker` and `deploy-api` finish. `deploy-titiler` is skipped. | `gh` |
+| 04:30:40 | The four upstream reads begin. | saved responses |
+| 04:34:31 | This session rewrites `8a8d4d9` and the two commits after it (deviation 10). | reflog |
+| 04:35 to 04:38 | This session reads production, taking the worker to be on `e6ebe59`. It was on `1c65be3`. | this session |
+| about 04:49 | This session counts its unpushed commits, finds 5 where it expected 8, and reads the reflog, the CI run and `fly image show`. | this session |
+| about 04:50 | The docs commit, which said "not pushed" for all seven, is corrected before it leaves the machine. | this session |
+| 04:51:28 | This session commits the corrected docs as `e9efd6d` and reports, asking the owner to push five commits. | reflog |
+| 04:52:03 | `origin/main` moves from `1c65be3` to `e9efd6d`, "update by push": those five commits. | this checkout's reflog for `origin/main` |
+| 04:53:36 | Tests pass, CI run 51899230126. | `gh` |
+| 04:54:38 | `deploy-api` (04:54:26) and `deploy-worker` have finished. | `gh` |
+| 04:56:29 | The second San Jose read. | saved response |
+| 04:58 | The production read for the stored-address counts, on `e9efd6d`. | this session |
+| 04:58 to 05:02 | This session commits CA-5 and a docs commit that says seven commits wait for the push. | reflog |
+| 05:03 | This session fetches, finds two waiting, and corrects that docs commit before it leaves the machine. `fly image show`: `GH_SHA=e9efd6d` on all three machines. | this session |
+
+- **Who pushed is not known to this session, either time.** Both pushes came
+  from this checkout. This session's record holds no `git push`, and the
+  command is denied to it. The first came in the middle of the batch; whether
+  the other session or the owner ran it, I cannot tell. The second came 35
+  seconds after the docs commit, about when the report asking for it was
+  sent, and the owner's next message says "I push when you report".
+- **What went live at 04:30:** NV-03, AA4 and the API half of NV-23, with CI green on
+  that exact commit. AA4 renamed both Redis keys, so lists cached and
+  coordinates served before 04:30 stopped being honoured then, as designed.
+  The browser half of NV-23 ships through Cloudflare Pages; not checked.
+- **What did not, until 04:55:** N4 with L8, CA-11, CA-2, CA-7, the first docs
+  commit. Still not live: CA-5.
+- **Nothing pushed was rewritten, by 43 seconds and not by design.**
+  `8a8d4d9` broke `test_autocomplete_fails_open_when_redis_is_down`. Had the
+  push carried it, CI would have gone red on `main`, and the rewrite at
+  04:34:31 would have left `main` diverged from `origin`. `origin/main` is an
+  ancestor of HEAD today.
+- **No production write and no failed deploy came of it.** The fixes ran in
+  production for about 20 minutes before any record said so.
+- **My part:** I did not look at `origin/main` between my first commit and
+  the end of the batch, and I read production without first reading which
+  image it ran. `fly image show` before the first read would have caught it
+  at 04:35. Then I did it again: I wrote "seven commits wait" at 05:02
+  without fetching. From here I fetch and read `fly image show` before I
+  write any deploy state and before any production read.
 
 ## Lists
 

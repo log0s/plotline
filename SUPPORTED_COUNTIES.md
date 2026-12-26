@@ -128,6 +128,9 @@ at the start deliberately — an earlier leading-wildcard version also matched
 LIKE), then a client-side filter: the first token of `gx_location` must equal
 the street number and the street name must appear in the string. Plain
 substring matching would let "12" match "512 S 1ST ST".
+Full text matches whole words, and the feed spells a numbered street with its
+ending (`444 S 5TH ST`), so a numeric street name is searched as `5TH`, not as
+the bare `5` the other counties' `LIKE` patterns use.
 
 **Coverage note**: This adapter covers City of San Jose addresses only. Other
 cities in Santa Clara County (Sunnyvale, Mountain View, Cupertino, etc.) may

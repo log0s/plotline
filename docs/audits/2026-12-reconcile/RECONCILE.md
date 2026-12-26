@@ -413,7 +413,7 @@ Every check ran on the local database (51 parcels, read-only) or in a scratch co
 - (a) When the Census geocoder is down and the coordinates were not served by autocomplete, the user gets "check the spelling" instead of the outage message. The example chips always take this path.
 - (b) Picking a suggestion sends the typed text when it starts with a number. The Census does resolve incomplete addresses to another place: the local database has `1600 Pennsylvania Ave, Washington DC` stored as `1600 PENNSYLVANIA AVE SE`.
 
-**Resolved:** `1c65be3`, 2026-12-25, for the landing page. API deployed 2026-12-26T04:30Z; the browser half was not checked. *Later (2026-12-25): (b) is still open in `SearchInput.tsx:55`, the explore page's box, which was outside the batch's scope (STATUS.md SP-1). Production holds six parcels that look like (b)'s wrong place (SP-3).*
+**Resolved:** `1c65be3`, 2026-12-25, for the landing page. API deployed 2026-12-26T04:30Z; the browser half was not checked. *Later (2026-12-25): (b) is still open in `SearchInput.tsx:55`, the explore page's box, which was outside the batch's scope (STATUS.md SP-1). Production holds six parcels that look like (b)'s wrong place (SP-3).* *Later (2026-12-25), by the owner: SP-1 is batch 8.*
 
 **NV-26 to NV-29. Four page-state faults, all reproduced** in a scratch copy of the frontend:
 

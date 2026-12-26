@@ -1484,6 +1484,7 @@ called out as the system's characteristic reflex.
 
 **Resolved:** `a2f1609`, 2026-12-25. Committed, not pushed. A Photon failure is a
 502 and the browser shows it; see STATUS.md N4.
+*Later (2026-12-26): deployed 04:55Z as `e9efd6d`.*
 
 ### N5. No host allowlist on the `url` parameter handed to Titiler
 
