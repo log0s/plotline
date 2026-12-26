@@ -78,11 +78,16 @@ def _vintage_retry_after_seconds(resp: httpx.Response) -> float | None:
 # normalized_address on that path so attacker text never does. Longer than
 # the 300 s autocomplete cache: a user can sit on a suggestion for a while
 # before searching.
+#
+# Only a suggestion with a house number is recorded (AA4), and the caller is
+# what guarantees it. The key was "served-coords:" before that rule, when a
+# street's or a town's point was recorded too. It was renamed so that no pair
+# recorded under the old rule is accepted under the new one.
 _SERVED_COORDS_TTL = 6 * 3600
 
 
 def _served_coords_key(latitude: float, longitude: float) -> str:
-    return f"served-coords:{latitude:.5f},{longitude:.5f}"
+    return f"served-house:{latitude:.5f},{longitude:.5f}"
 
 
 def remember_served_coordinates(redis: Any, suggestions: list[tuple[float, float, str]]) -> None:

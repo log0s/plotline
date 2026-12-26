@@ -50,7 +50,9 @@ async def autocomplete(
     settings: Settings = Depends(get_settings),
 ) -> list[AutocompleteSuggestion]:
     """Proxy Photon geocoder for US address autocomplete."""
-    cache_key = f"autocomplete:{q.lower().strip()}"
+    # "house" was added with AA4: a list cached before it can hold a street
+    # or a town, and must not be served after it.
+    cache_key = f"autocomplete:house:{q.lower().strip()}"
 
     # Check Redis cache
     try:
@@ -95,22 +97,21 @@ async def autocomplete(
         if len(coords) < 2:
             continue
 
-        # Build a clean display name from structured parts
-        name = props.get("name", "")
+        # A result with no house number is a street, a town or a desert:
+        # a point that is not a property. It is not offered, so its
+        # coordinates are never recorded as served and POST /geocode cannot
+        # make a parcel of it (AA4).
         housenumber = props.get("housenumber", "")
         street = props.get("street", "")
+        if not (housenumber and street):
+            continue
+
         city = props.get("city") or props.get("town") or props.get("village") or ""
         state = props.get("state", "")
         postcode = props.get("postcode", "")
 
         # Assemble: "123 Main St, Denver, Colorado 80202"
-        parts: list[str] = []
-        if housenumber and street:
-            parts.append(f"{housenumber} {street}")
-        elif street:
-            parts.append(street)
-        elif name:
-            parts.append(name)
+        parts: list[str] = [f"{housenumber} {street}"]
         if city:
             parts.append(city)
         if state:
@@ -119,9 +120,7 @@ async def autocomplete(
                 state_part = f"{state} {postcode}"
             parts.append(state_part)
 
-        display_name = ", ".join(parts) if parts else props.get("label", "")
-        if not display_name:
-            continue
+        display_name = ", ".join(parts)
 
         # Deduplicate identical display names (Photon often returns
         # multiple OSM nodes for the same address)

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -223,7 +226,7 @@ def test_geocode_with_coords_falls_back_to_reverse(client: TestClient) -> None:
         ),
         patch(
             "app.api.v1.geocode._served_name_for",
-            return_value="South Lemay Avenue, Fort Collins, Colorado 80525",
+            return_value="7809 South Lemay Avenue, Fort Collins, Colorado 80525",
         ),
         patch(
             "app.api.v1.geocode.geocoder_service.reverse_geocode",
@@ -244,7 +247,7 @@ def test_geocode_with_coords_falls_back_to_reverse(client: TestClient) -> None:
         response = client.post(
             "/api/v1/geocode",
             json={
-                "address": "South Lemay Avenue, Fort Collins, Colorado",
+                "address": "7809 South Lemay Avenue, Fort Collins, Colorado",
                 "lat": 40.55,
                 "lon": -105.06,
             },
@@ -254,7 +257,7 @@ def test_geocode_with_coords_falls_back_to_reverse(client: TestClient) -> None:
     mock_reverse.assert_called_once()
     assert (
         mock_reverse.call_args.kwargs["address"]
-        == "South Lemay Avenue, Fort Collins, Colorado 80525"
+        == "7809 South Lemay Avenue, Fort Collins, Colorado 80525"
     )
 
 
@@ -314,11 +317,128 @@ def test_served_coordinates_round_trip() -> None:
     redis.pipeline = MagicMock(return_value=pipe)
     redis.get = MagicMock(side_effect=lambda k: store.get(k))
 
-    remember_served_coordinates(redis, [(40.55, -105.06, "South Lemay Avenue, Fort Collins")])
+    remember_served_coordinates(redis, [(40.55, -105.06, "7809 South Lemay Avenue, Fort Collins")])
 
-    assert served_display_name(redis, 40.55, -105.06) == "South Lemay Avenue, Fort Collins"
+    assert served_display_name(redis, 40.55, -105.06) == "7809 South Lemay Avenue, Fort Collins"
     assert served_display_name(redis, 40.56, -105.06) is None
     assert pipe.set.call_args.kwargs["ex"] == 6 * 3600
+
+
+# ── GET /geocode/autocomplete ────────────────────────────────────────────────
+
+
+def _photon_feature(lon: float, lat: float, **properties: str) -> dict[str, Any]:
+    return {
+        "geometry": {"coordinates": [lon, lat]},
+        "properties": {"countrycode": "US", **properties},
+    }
+
+
+def _photon(handler: Callable[[httpx.Request], httpx.Response]) -> Any:
+    """Answer the route's Photon request with ``handler``, through real httpx."""
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    return patch("app.api.v1.geocode.httpx.AsyncClient", client)
+
+
+def _empty_redis() -> MagicMock:
+    redis = MagicMock()
+    redis.get.return_value = None
+    return redis
+
+
+_PHOTON_MIXED = {
+    "features": [
+        _photon_feature(
+            -105.0764,
+            40.4759,
+            housenumber="7809",
+            street="South Lemay Avenue",
+            city="Fort Collins",
+            state="Colorado",
+            postcode="80525",
+            osm_value="house",
+        ),
+        _photon_feature(
+            -105.0571,
+            40.5411,
+            name="South Lemay Avenue",
+            street="South Lemay Avenue",
+            city="Fort Collins",
+            state="Colorado",
+            postcode="80525",
+            osm_value="secondary",
+        ),
+        _photon_feature(
+            -122.0322,
+            37.3230,
+            name="Cupertino",
+            state="California",
+            postcode="95014",
+            osm_value="city",
+        ),
+        _photon_feature(
+            -116.8656,
+            36.4622,
+            name="Death Valley",
+            housenumber="1",
+            state="California",
+            osm_value="locality",
+        ),
+    ]
+}
+
+
+def test_autocomplete_offers_only_results_with_a_house_number(client: TestClient) -> None:
+    """A street, a town and a place are points that are not properties (AA4)."""
+    redis = _empty_redis()
+    with (
+        _photon(lambda request: httpx.Response(200, json=_PHOTON_MIXED)),
+        patch("app.api.v1.geocode.get_redis", return_value=redis),
+        patch("app.api.v1.geocode.geocoder_service.remember_served_coordinates"),
+    ):
+        response = client.get("/api/v1/geocode/autocomplete", params={"q": "south lemay"})
+
+    assert response.status_code == 200
+    assert [s["display_name"] for s in response.json()] == [
+        "7809 South Lemay Avenue, Fort Collins, Colorado 80525"
+    ]
+    # Not the key a list cached before the rule sits under.
+    redis.get.assert_called_once_with("autocomplete:house:south lemay")
+
+
+def test_autocomplete_records_only_house_coordinates_as_served(client: TestClient) -> None:
+    """What is recorded is what POST /geocode will accept back, so a bare
+    street's point must never be in it (AA4)."""
+    with (
+        _photon(lambda request: httpx.Response(200, json=_PHOTON_MIXED)),
+        patch("app.api.v1.geocode.get_redis", return_value=_empty_redis()),
+        patch("app.api.v1.geocode.geocoder_service.remember_served_coordinates") as remember,
+    ):
+        client.get("/api/v1/geocode/autocomplete", params={"q": "south lemay"})
+
+    remember.assert_called_once()
+    assert remember.call_args.args[1] == [
+        (40.4759, -105.0764, "7809 South Lemay Avenue, Fort Collins, Colorado 80525")
+    ]
+
+
+def test_served_coordinates_from_before_the_house_rule_are_not_read() -> None:
+    """A pair recorded when streets and towns were recorded too must not be
+    accepted after the deploy: the key those were written under is gone."""
+    from app.services.geocoder import served_display_name
+
+    redis = MagicMock()
+    redis.get.return_value = None
+
+    served_display_name(redis, 40.55, -105.06)
+
+    key = redis.get.call_args.args[0]
+    assert key == "served-house:40.55000,-105.06000"
+    assert not key.startswith("served-coords:")
 
 
 def test_geocode_503s_when_admission_is_refused(client: TestClient) -> None:
