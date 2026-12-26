@@ -5,8 +5,12 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qsl, urlparse
 
 import httpx
 import pytest
@@ -1035,6 +1039,10 @@ def _titiler_url_param(mock_titiler: MagicMock) -> str:
     return str(params["url"])
 
 
+def _stac_query(url: str) -> dict[str, str]:
+    return dict(parse_qsl(urlparse(url).query))
+
+
 def _ok_titiler() -> MagicMock:
     client = MagicMock()
     client.get = AsyncMock(
@@ -1066,7 +1074,8 @@ def test_landsat_tile_url_carries_token_expiry(client: TestClient, db: Session) 
         url = _titiler_url_param(mock_titiler)
 
     assert resp.status_code == 200
-    assert url.endswith(f"/api/v1/imagery/{snapshot_id}/stac?v=2026-08-12T05%3A00%3A40Z")
+    assert urlparse(url).path == f"/api/v1/imagery/{snapshot_id}/stac"
+    assert _stac_query(url)["v"] == "2026-08-12T05:00:40Z"
 
 
 def test_landsat_tile_url_changes_when_token_rotates(client: TestClient, db: Session) -> None:
@@ -1124,10 +1133,9 @@ def test_landsat_tile_falls_back_to_time_bucket_when_expiry_unavailable(
         url = _titiler_url_param(mock_titiler)
 
     assert resp.status_code == 200
-    bucket = url.split("?v=")[1]
     from app.api.v1.imagery import _STAC_URL_BUCKET_S
 
-    assert bucket == f"t{int(time.time()) // _STAC_URL_BUCKET_S}"
+    assert _stac_query(url)["v"] == f"t{int(time.time()) // _STAC_URL_BUCKET_S}"
     assert "Landsat SAS token expiry unavailable" in caplog.text
 
 
@@ -1152,7 +1160,7 @@ def test_landsat_tile_versions_url_when_token_has_no_expiry(
     assert resp.status_code == 200
     from app.api.v1.imagery import _STAC_URL_BUCKET_S
 
-    assert url.split("?v=")[1] == f"t{int(time.time()) // _STAC_URL_BUCKET_S}"
+    assert _stac_query(url)["v"] == f"t{int(time.time()) // _STAC_URL_BUCKET_S}"
 
 
 def test_warmup_uses_the_same_stac_url_as_the_tile_proxy(client: TestClient, db: Session) -> None:
@@ -2206,3 +2214,313 @@ def test_a_recent_run_of_the_same_source_suppresses_the_backfill(db: Session) ->
     parcel, req, _ = _ledger_backfill_parcel(db, age_hours=1.0)
 
     assert maybe_refetch_for_backfill(db, parcel, req) is None  # type: ignore[arg-type]  # SimpleNamespace
+
+
+# ── A tile matches its scene (STATUS.md NV-07) ───────────────────────────────
+#
+# A re-run repoints a served row at another scene and keeps the row's id, so
+# the id cannot be what a tile's address or a cache is keyed on. Every
+# replacement below goes through ``reconcile_source_snapshots``, the path a
+# re-run takes, so these tests hold the stable id as a premise rather than
+# seeding it.
+
+_NAIP_TILES = "https://naipeuwest.blob.core.windows.net/naip/v002/co/2021/"
+_LANDSAT_ITEMS = (
+    "https://planetarycomputer.microsoft.com/api/stac/v1/collections/landsat-c2-l2/items/"
+)
+_IMMUTABLE = "public, max-age=86400, immutable"
+
+
+def _serve(
+    db: Session, source: str, item_id: str, cog_url: str, *, mosaic: tuple[str, ...] = ()
+) -> tuple[uuid.UUID, uuid.UUID]:
+    from app.api.v1.imagery import _snapshot_cache
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, f"{item_id} St")
+    served_id = seed_served_scene(
+        db,
+        parcel_id=parcel_id,
+        source=source,
+        capture_date=date(2021, 6, 1),
+        stac_item_id=item_id,
+        stac_collection=source,
+        cog_url=cog_url,
+        mosaic_cog_urls=mosaic,
+    )
+    _snapshot_cache.clear()
+    return parcel_id, served_id
+
+
+def _rerun_selects(
+    db: Session,
+    parcel_id: uuid.UUID,
+    source: str,
+    item_id: str,
+    cog_url: str,
+    *,
+    mosaic: tuple[tuple[str, str], ...] = (),
+) -> None:
+    """A re-run picks ``item_id`` for 2021, as the pipeline would."""
+    from app.services.imagery import SelectedScene, reconcile_source_snapshots
+
+    def scene(item: str, url: str, parts: tuple[SelectedScene, ...] = ()) -> SelectedScene:
+        return SelectedScene(
+            source=source,
+            collection=source,
+            item_id=item,
+            capture_date=date(2021, 8, 1),
+            cog_url=url,
+            mosaic=parts,
+        )
+
+    parts = tuple(scene(item, url) for item, url in mosaic)
+    reconcile_source_snapshots(db, parcel_id, source, [scene(item_id, cog_url, parts)])
+
+
+@contextmanager
+def _upstreams() -> Iterator[MagicMock]:
+    """Titiler answers 200; the signer hands every URL back unchanged."""
+    with (
+        patch("app.api.v1.imagery._get_titiler_client") as mock_titiler,
+        patch(
+            "app.api.v1.imagery.stac_service.sign_pc_url",
+            new_callable=AsyncMock,
+            side_effect=lambda url, **_kwargs: url,
+        ),
+        patch(
+            "app.api.v1.imagery.stac_service.container_token_expiry",
+            new_callable=AsyncMock,
+            return_value="2026-08-12T05:00:40Z",
+        ),
+    ):
+        mock_titiler.return_value = _ok_titiler()
+        yield mock_titiler
+
+
+def _listed(client: TestClient, parcel_id: uuid.UUID) -> dict[str, Any]:
+    """The one snapshot the imagery list hands the page for this parcel."""
+    with _upstreams():
+        resp = client.get(f"/api/v1/parcels/{parcel_id}/imagery")
+    assert resp.status_code == 200
+    (snapshot,) = resp.json()["snapshots"]
+    return dict(snapshot)
+
+
+def test_the_imagery_list_names_the_scene_behind_a_stable_id(
+    client: TestClient, db: Session
+) -> None:
+    """The page can only put the scene in a tile's address if the list gives it.
+
+    Delete-the-fix: drop ``scene_key=snap.scene_key`` from ``list_imagery``.
+    """
+    parcel_id, served_id = _serve(db, "naip", "naip_a", f"{_NAIP_TILES}a.tif")
+    before = _listed(client, parcel_id)
+
+    _rerun_selects(db, parcel_id, "naip", "naip_b", f"{_NAIP_TILES}b.tif")
+    after = _listed(client, parcel_id)
+
+    assert before["id"] == after["id"] == str(served_id)
+    assert before["scene_key"]
+    assert after["scene_key"]
+    assert before["scene_key"] != after["scene_key"]
+
+
+def test_the_scene_key_changes_when_only_a_mosaic_tile_changes(
+    client: TestClient, db: Session
+) -> None:
+    """``?cog=1`` is rendered from the mosaic, so the mosaic is part of the scene.
+
+    Same primary item, same row id, a different second tile. Delete-the-fix:
+    hash ``cog_url`` alone in ``ServedSceneRow.scene_key``.
+    """
+    parcel_id, _ = _serve(
+        db, "naip", "naip_a", f"{_NAIP_TILES}a.tif", mosaic=(f"{_NAIP_TILES}b.tif",)
+    )
+    before = _listed(client, parcel_id)
+
+    _rerun_selects(
+        db,
+        parcel_id,
+        "naip",
+        "naip_a",
+        f"{_NAIP_TILES}a.tif",
+        mosaic=(("naip_c", f"{_NAIP_TILES}c.tif"),),
+    )
+    after = _listed(client, parcel_id)
+
+    assert before["id"] == after["id"]
+    assert before["stac_item_id"] == after["stac_item_id"] == "naip_a"
+    assert after["additional_cog_urls"] == [f"{_NAIP_TILES}c.tif"]
+    assert before["scene_key"] != after["scene_key"]
+
+
+def test_a_replaced_scene_is_not_rendered_from_the_row_cached_under_its_id(
+    client: TestClient, db: Session
+) -> None:
+    """The in-process cache held a row for 300 s under its id alone.
+
+    Delete-the-fix: key ``_snapshot_cache`` on ``snapshot_id`` only and both
+    requests after the re-run render the first scene's file.
+    """
+    parcel_id, served_id = _serve(db, "naip", "naip_a", f"{_NAIP_TILES}a.tif")
+    tiles = f"/api/v1/imagery/{served_id}/tiles/14/4757/6457"
+    key_a = _listed(client, parcel_id)["scene_key"]
+
+    with _upstreams() as titiler:
+        client.get(tiles, params={"scene": key_a})
+        assert _titiler_url_param(titiler) == f"{_NAIP_TILES}a.tif"
+
+    _rerun_selects(db, parcel_id, "naip", "naip_b", f"{_NAIP_TILES}b.tif")
+    key_b = _listed(client, parcel_id)["scene_key"]
+
+    with _upstreams() as titiler:
+        pinned = client.get(tiles, params={"scene": key_b})
+        assert _titiler_url_param(titiler) == f"{_NAIP_TILES}b.tif"
+    with _upstreams() as titiler:
+        client.get(tiles)
+        assert _titiler_url_param(titiler) == f"{_NAIP_TILES}b.tif"
+
+    assert pinned.headers["cache-control"] == _IMMUTABLE
+
+
+def test_a_browser_may_keep_a_tile_only_under_the_address_naming_its_scene(
+    client: TestClient, db: Session
+) -> None:
+    """An address without the scene, or with a replaced one, shows the row's
+    current scene, and the next replacement would make a kept copy wrong.
+
+    Delete-the-fix: drop the ``_UNPINNED_CACHE_CONTROL`` override in
+    ``proxy_imagery_tile`` and all three answers are immutable for a day.
+    """
+    from app.api.v1.imagery import _snapshot_cache
+
+    parcel_id, served_id = _serve(db, "naip", "naip_a", f"{_NAIP_TILES}a.tif")
+    tiles = f"/api/v1/imagery/{served_id}/tiles/14/4757/6457"
+    key_a = _listed(client, parcel_id)["scene_key"]
+
+    with _upstreams():
+        pinned = client.get(tiles, params={"scene": key_a})
+        old_page = client.get(tiles)
+
+    _rerun_selects(db, parcel_id, "naip", "naip_b", f"{_NAIP_TILES}b.tif")
+    _snapshot_cache.clear()  # the 300 s have passed
+    with _upstreams() as titiler:
+        stale_page = client.get(tiles, params={"scene": key_a})
+        rendered = _titiler_url_param(titiler)
+
+    assert pinned.headers["cache-control"] == _IMMUTABLE
+    assert old_page.status_code == 200
+    assert old_page.headers["cache-control"] == "no-cache"
+    assert stale_page.status_code == 200
+    assert rendered == f"{_NAIP_TILES}b.tif"
+    assert stale_page.headers["cache-control"] == "no-cache"
+
+
+class _FakeRedis:
+    def __init__(self) -> None:
+        self.store: dict[str, bytes] = {}
+
+    async def get(self, key: str) -> bytes | None:
+        return self.store.get(key)
+
+    async def setex(self, key: str, _ttl: int, value: str) -> None:
+        self.store[key] = value.encode()
+
+
+def _landsat_item_fetcher() -> AsyncMock:
+    """Planetary Computer: each item URL answers with an item of that id."""
+
+    async def _get(url: str) -> httpx.Response:
+        item_id = url.rsplit("/", 1)[1]
+        item = {
+            "id": item_id,
+            "assets": {
+                band: {"href": f"https://landsateuwest.blob.core.windows.net/x/{item_id}_{band}"}
+                for band in ("red", "green", "blue")
+            },
+        }
+        return httpx.Response(200, json=item, request=httpx.Request("GET", url))
+
+    fetcher = AsyncMock()
+    fetcher.get.side_effect = _get
+    return fetcher
+
+
+def test_a_replaced_landsat_scene_is_not_served_from_the_item_cached_under_its_id(
+    client: TestClient, db: Session
+) -> None:
+    """Redis kept the raw item for an hour under ``stac:{row id}``.
+
+    Delete-the-fix: key it on ``snapshot_id`` again and the second answer is
+    still item A. The third call is the control: it proves the fake cache is
+    read at all, without which this test would pass with no cache.
+    """
+    parcel_id, served_id = _serve(db, "landsat", "LT05_A", f"{_LANDSAT_ITEMS}LT05_A")
+    fetcher = _landsat_item_fetcher()
+
+    with (
+        _upstreams(),
+        patch("app.db.get_async_redis", return_value=_FakeRedis()),
+        patch("app.api.v1.imagery._get_stac_fetch_client", return_value=fetcher),
+    ):
+        first = client.get(f"/api/v1/imagery/{served_id}/stac")
+        _rerun_selects(db, parcel_id, "landsat", "LT05_B", f"{_LANDSAT_ITEMS}LT05_B")
+        second = client.get(f"/api/v1/imagery/{served_id}/stac")
+        third = client.get(f"/api/v1/imagery/{served_id}/stac")
+
+    assert first.json()["id"] == "LT05_A"
+    assert second.json()["id"] == "LT05_B"
+    assert third.json()["id"] == "LT05_B"
+    assert fetcher.get.await_count == 2
+
+
+def test_the_landsat_callback_url_names_the_scene(client: TestClient, db: Session) -> None:
+    """Titiler keeps a fetched item under this URL until its process restarts.
+
+    The token expiry in ``v`` is the same before and after, so ``scene`` is
+    the only thing that moves the key. Delete-the-fix: drop ``scene`` from
+    ``_landsat_stac_url`` and the two URLs are equal.
+    """
+    parcel_id, served_id = _serve(db, "landsat", "LT05_A", f"{_LANDSAT_ITEMS}LT05_A")
+    tiles = f"/api/v1/imagery/{served_id}/tiles/14/4757/6457"
+
+    with _upstreams() as titiler:
+        client.get(tiles)
+        before = _stac_query(_titiler_url_param(titiler))
+
+    _rerun_selects(db, parcel_id, "landsat", "LT05_B", f"{_LANDSAT_ITEMS}LT05_B")
+    with _upstreams() as titiler:
+        client.get(tiles)
+        after = _stac_query(_titiler_url_param(titiler))
+
+    assert before["v"] == after["v"]
+    assert before.get("scene") != after.get("scene")
+    assert after.get("scene") == _listed(client, parcel_id)["scene_key"]
+
+
+def test_the_stac_callback_refuses_a_scene_the_row_no_longer_serves(
+    client: TestClient, db: Session
+) -> None:
+    """Answering scene A's URL with scene B's item would file B under A in
+    Titiler's cache, for a tile the proxy then marks immutable.
+
+    Delete-the-fix: drop the ``scene != snap.scene_key`` check in
+    ``get_signed_stac_item`` and the first answer is 200 with item B.
+    """
+    parcel_id, served_id = _serve(db, "landsat", "LT05_A", f"{_LANDSAT_ITEMS}LT05_A")
+    key_a = _listed(client, parcel_id)["scene_key"]
+    _rerun_selects(db, parcel_id, "landsat", "LT05_B", f"{_LANDSAT_ITEMS}LT05_B")
+    key_b = _listed(client, parcel_id)["scene_key"]
+    fetcher = _landsat_item_fetcher()
+
+    with (
+        _upstreams(),
+        patch("app.api.v1.imagery._get_stac_fetch_client", return_value=fetcher),
+    ):
+        replaced = client.get(f"/api/v1/imagery/{served_id}/stac", params={"scene": key_a})
+        current = client.get(f"/api/v1/imagery/{served_id}/stac", params={"scene": key_b})
+
+    assert replaced.status_code == 404
+    assert current.status_code == 200
+    assert current.json()["id"] == "LT05_B"

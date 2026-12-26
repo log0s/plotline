@@ -288,6 +288,7 @@ async def list_imagery(
                 cloud_cover_pct=snap.cloud_cover_pct,
                 stac_item_id=snap.stac_item_id,
                 stac_collection=snap.stac_collection,
+                scene_key=snap.scene_key,
             )
         )
 
@@ -297,22 +298,32 @@ async def list_imagery(
 
 
 # ── Snapshot cache ────────────────────────────────────────────────────────────
+#
+# Keyed by the row and the scene it served when it was read, never by the row
+# alone: a re-run repoints a row at another scene and keeps its id (STATUS.md
+# NV-07). An entry can therefore only answer a request that names that scene.
+# A request that names none reads the row.
 
-_snapshot_cache: OrderedDict[uuid.UUID, tuple[float, ServedSceneRow]] = OrderedDict()
+_snapshot_cache: OrderedDict[tuple[uuid.UUID, str], tuple[float, ServedSceneRow]] = OrderedDict()
 _SNAPSHOT_CACHE_TTL = 300
 _SNAPSHOT_CACHE_MAX = 500
 
+# For a tile whose address does not name the scene it was rendered from: an
+# older page, or a page holding a list from before the scene was replaced.
+_UNPINNED_CACHE_CONTROL = "no-cache"
 
-def _get_cached_snapshot(snapshot_id: uuid.UUID) -> ServedSceneRow | None:
-    entry = _snapshot_cache.get(snapshot_id)
+
+def _get_cached_snapshot(snapshot_id: uuid.UUID, scene_key: str) -> ServedSceneRow | None:
+    entry = _snapshot_cache.get((snapshot_id, scene_key))
     if entry and time.monotonic() - entry[0] < _SNAPSHOT_CACHE_TTL:
         return entry[1]
     return None
 
 
-def _put_cached_snapshot(snapshot_id: uuid.UUID, snap: ServedSceneRow) -> None:
-    _snapshot_cache[snapshot_id] = (time.monotonic(), snap)
-    _snapshot_cache.move_to_end(snapshot_id)
+def _put_cached_snapshot(snap: ServedSceneRow) -> None:
+    key = (snap.id, snap.scene_key)
+    _snapshot_cache[key] = (time.monotonic(), snap)
+    _snapshot_cache.move_to_end(key)
     while len(_snapshot_cache) > _SNAPSHOT_CACHE_MAX:
         _snapshot_cache.popitem(last=False)
 
@@ -524,8 +535,12 @@ async def _proxy_cog_tile(
 _STAC_URL_BUCKET_S = 120
 
 
-async def _landsat_stac_url(snapshot_id: uuid.UUID, settings: Settings) -> str:
+async def _landsat_stac_url(snap: ServedSceneRow, settings: Settings) -> str:
     """Build the STAC callback URL Titiler fetches for a Landsat snapshot.
+
+    ``scene`` names the item the row serves. Titiler's item cache has no
+    expiry and is keyed on this URL, so without it a replaced scene kept
+    rendering from the old item until the token rotated (STATUS.md NV-07).
 
     ``v`` is the expiry of the container token ``get_signed_stac_item`` will
     embed in the band hrefs, so the URL — which is what Titiler keys its item
@@ -555,14 +570,14 @@ async def _landsat_stac_url(snapshot_id: uuid.UUID, settings: Settings) -> str:
     except (httpx.RequestError, httpx.HTTPStatusError, RedisError, OSError) as exc:
         logger.warning(
             "Landsat SAS token expiry unavailable; falling back to a time bucket",
-            extra={"snapshot_id": str(snapshot_id), "error": str(exc)},
+            extra={"snapshot_id": str(snap.id), "error": str(exc)},
         )
 
     if version is None:
         version = f"t{int(time.time()) // _STAC_URL_BUCKET_S}"
 
-    base = f"{settings.api_internal_url}/api/v1/imagery/{snapshot_id}/stac"
-    return f"{base}?{urlencode({'v': version})}"
+    base = f"{settings.api_internal_url}/api/v1/imagery/{snap.id}/stac"
+    return f"{base}?{urlencode({'scene': snap.scene_key, 'v': version})}"
 
 
 async def _proxy_landsat_tile(
@@ -579,7 +594,7 @@ async def _proxy_landsat_tile(
     freshly signed asset URLs.  Titiler reads the red/green/blue COGs and
     composites them into a single RGB tile.
     """
-    stac_item_url = await _landsat_stac_url(snap.id, settings)
+    stac_item_url = await _landsat_stac_url(snap, settings)
     # Landsat C2 L2 surface reflectance: uint16, nodata=0,
     # scale=2.75e-05, offset=-0.2.  Typical land DNs are 7000–20000.
     # rescale 7000,14000 gives good contrast for most land surfaces.
@@ -622,23 +637,36 @@ async def proxy_imagery_tile(
     x: int = Path(ge=0, le=_MAX_TILE_INDEX, description="Tile column"),
     y: int = Path(ge=0, le=_MAX_TILE_INDEX, description="Tile row"),
     cog: int = Query(default=0, ge=0, description="Mosaic tile index (0 = primary)"),
+    scene: str | None = Query(
+        default=None,
+        max_length=64,
+        description="The snapshot's scene_key from the imagery list",
+    ),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Dispatch to the correct Titiler endpoint based on imagery source."""
-    snap = _get_cached_snapshot(snapshot_id)
+    snap = _get_cached_snapshot(snapshot_id, scene) if scene else None
     if snap is None:
         snap = await run_in_threadpool(imagery_service.get_served_scene_by_id, db, snapshot_id)
         if not snap:
             raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id} not found")
-        _put_cached_snapshot(snapshot_id, snap)
+        _put_cached_snapshot(snap)
     db.close()
 
     if snap.source == "landsat":
-        return await _proxy_landsat_tile(snap, z, x, y, settings)
-    if snap.source == "usgs_topo":
-        return await _proxy_cog_tile(snap, z, x, y, settings, cog_index=cog, sign=False)
-    return await _proxy_cog_tile(snap, z, x, y, settings, cog_index=cog)
+        response = await _proxy_landsat_tile(snap, z, x, y, settings)
+    elif snap.source == "usgs_topo":
+        response = await _proxy_cog_tile(snap, z, x, y, settings, cog_index=cog, sign=False)
+    else:
+        response = await _proxy_cog_tile(snap, z, x, y, settings, cog_index=cog)
+
+    # A browser may keep a tile only under an address that names the scene it
+    # shows. Without `scene`, or with one the row no longer serves, the tile
+    # is the row's current scene and the next replacement makes it wrong.
+    if scene != snap.scene_key:
+        response.headers["Cache-Control"] = _UNPINNED_CACHE_CONTROL
+    return response
 
 
 @router.post(
@@ -671,11 +699,9 @@ async def warmup_cog(
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Pre-warm Titiler's GDAL cache for faster first-tile rendering."""
-    snap = _get_cached_snapshot(snapshot_id)
-    if snap is None:
-        snap = await run_in_threadpool(imagery_service.get_served_scene_by_id, db, snapshot_id)
-        if snap:
-            _put_cached_snapshot(snapshot_id, snap)
+    snap = await run_in_threadpool(imagery_service.get_served_scene_by_id, db, snapshot_id)
+    if snap:
+        _put_cached_snapshot(snap)
     db.close()
 
     if not snap:
@@ -683,7 +709,7 @@ async def warmup_cog(
 
     try:
         if snap.source == "landsat":
-            stac_url = await _landsat_stac_url(snap.id, settings)
+            stac_url = await _landsat_stac_url(snap, settings)
             await _get_titiler_client().get(
                 f"{settings.titiler_url}/stac/info",
                 params=titiler_params(
@@ -770,6 +796,11 @@ def _stac_cache_control(assets: dict[str, Any], bands: list[str]) -> str:
 )
 async def get_signed_stac_item(
     snapshot_id: uuid.UUID,
+    scene: str | None = Query(
+        default=None,
+        max_length=64,
+        description="The scene_key the caller is rendering",
+    ),
     db: Session = Depends(get_db),
 ) -> Response:
     """Serve a Landsat STAC item with freshly signed band URLs."""
@@ -777,14 +808,26 @@ async def get_signed_stac_item(
     if not snap or snap.source != "landsat":
         raise HTTPException(status_code=404, detail="Not found or not a STAC-tile source")
 
+    # Titiler keeps whatever this returns under the URL it asked for, with no
+    # expiry. Answering a URL that names one scene with another scene's item
+    # would file the wrong picture under that name.
+    if scene is not None and scene != snap.scene_key:
+        logger.info(
+            "STAC item requested for a scene the snapshot no longer serves",
+            extra={"snapshot_id": str(snapshot_id), "source": snap.source},
+        )
+        raise HTTPException(status_code=404, detail="Snapshot no longer serves that scene")
+
     # Release the DB connection before outbound HTTP calls
     db.close()
 
     # Try Redis cache for the raw (unsigned) STAC item JSON.
     # The item metadata is immutable; only band URLs need fresh signing.
+    # Keyed by the scene, not the row: the row can be repointed at another
+    # item, and its id stays the same (STATUS.md NV-07).
     from app.db import get_async_redis
 
-    cache_key = f"stac:{snapshot_id}"
+    cache_key = f"stac:{snap.scene_key}"
     stac_item = None
 
     try:

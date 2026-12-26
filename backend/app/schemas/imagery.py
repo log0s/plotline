@@ -62,6 +62,9 @@ class ImagerySnapshotResponse(BaseModel):
     cloud_cover_pct: float | None = None
     stac_item_id: str
     stac_collection: str
+    # Names the picture behind `id`, which survives a replaced scene. The page
+    # sends it back as `?scene=` on every tile request (STATUS.md NV-07).
+    scene_key: str | None = None
 
     model_config = {"from_attributes": True}
 

@@ -10,6 +10,7 @@ SQLite test databases.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -125,6 +126,19 @@ class ServedSceneRow:
     additional_cog_urls: list[str] | None = None
     bbox: tuple[float, float, float, float] | None = None
     created_at: datetime | None = None
+
+    @property
+    def scene_key(self) -> str:
+        """Names the picture this row serves right now (STATUS.md NV-07).
+
+        ``id`` does not: a re-run repoints the row at another scene, or
+        another set of mosaic tiles, and keeps the id. Everything that caches
+        a rendering of this row keys on this as well. It is derived from the
+        file addresses a tile is rendered from, so it changes exactly when the
+        picture can. A property, so the frozen field set above stays as it is.
+        """
+        urls = "\n".join([self.cog_url, *(self.additional_cog_urls or [])])
+        return hashlib.sha256(urls.encode()).hexdigest()[:16]
 
 
 # ── Timeline request helpers ───────────────────────────────────────────────────
