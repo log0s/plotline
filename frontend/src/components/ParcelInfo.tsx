@@ -59,14 +59,18 @@ function TaskRow({ task }: { task: TimelineRequestTask }) {
   );
 }
 
-/** A source that ended without data — shown after the timeline finishes, so
- * an empty section is never mistaken for "there's nothing here". */
+/** A source that ended without data, or with less than all of it — shown
+ * after the timeline finishes, so an empty or thin section is never mistaken
+ * for the whole answer. */
 function SourceIssueRow({ task }: { task: TimelineRequestTask }) {
   const label = SOURCE_LABELS[task.source] ?? task.source;
   const message =
     task.status === "failed"
       ? `${label} data unavailable — we'll retry on your next visit.`
-      : (task.error_message ?? `${label} data isn't available here.`);
+      : (task.error_message ??
+        (task.status === "partial"
+          ? `${label} data may be incomplete.`
+          : `${label} data isn't available here.`));
 
   return (
     <li className="flex items-start gap-2 text-xs text-slate-400">
@@ -143,8 +147,11 @@ export function ParcelInfo({
   ) => geocodeMutation.mutateAsync({ address, navigate, ...coords });
 
   const tasks = timelineStatus?.tasks ?? [];
+  // "partial" belongs here too: some of the source's queries failed, and the
+  // worker wrote how many (NV-33).
   const unavailableSources = tasks.filter(
-    (t) => t.status === "failed" || t.status === "skipped",
+    (t) =>
+      t.status === "failed" || t.status === "skipped" || t.status === "partial",
   );
   const task = (source: string) => tasks.find((t) => t.source === source);
   const taskStatus = (source: string) => task(source)?.status;
