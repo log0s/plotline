@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -36,6 +38,57 @@ _EXTENT_PRIORITY: dict[str, int] = {
     "1 x 4 degree": 9,
     "2 x 1 degree": 10,
 }
+
+# TNM sits behind a gateway that gives its backend 29 s and then answers 504
+# "Endpoint request timed out". The same query asked again usually answers in
+# seconds. This client asked once, so each such 504 was a failed topo task:
+# 7 of production's 42 topo searches on 2026-12-26 (SA-13, CA-12). The
+# measurements are in docs/audits/2026-12-topo-and-aerial/REPORT.md.
+_RETRYABLE_STATUSES = frozenset({500, 502, 503, 504})
+_RETRYABLE_TRANSPORT = (httpx.ReadTimeout, httpx.ConnectError)
+_RETRY_ATTEMPTS = 4
+# Elapsed time, waiting included, after which no further attempt starts. An
+# attempt costs up to 30 s, so one search costs at most about 125 s, inside
+# the timeline task's 1800 s soft limit with the other sources running
+# beside it.
+_RETRY_BUDGET_S = 95.0
+
+
+def _out_of_attempts(attempt: int, started: float) -> bool:
+    return attempt >= _RETRY_ATTEMPTS or time.monotonic() - started >= _RETRY_BUDGET_S
+
+
+async def _get_with_retry(
+    client: httpx.AsyncClient, params: dict[str, str | int]
+) -> httpx.Response:
+    """GET the TNM products endpoint, asking again after a transient failure.
+
+    Returns the last response when the attempts run out, whatever its status,
+    and re-raises the last transport error: the caller's ``raise_for_status``
+    then fails the search. A search that could not be made is never an empty
+    result.
+    """
+    started = time.monotonic()
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            resp = await client.get(TNM_API_URL, params=params)
+        except _RETRYABLE_TRANSPORT as exc:
+            if _out_of_attempts(attempt, started):
+                raise
+            failure = type(exc).__name__
+        else:
+            if resp.status_code not in _RETRYABLE_STATUSES or _out_of_attempts(attempt, started):
+                return resp
+            failure = str(resp.status_code)
+        logger.warning(
+            "TNM query failed; asking again",
+            extra={"failure": failure, "attempt": attempt, "bbox": params.get("bbox")},
+        )
+        # Upward-only spread, so parallel workers do not resume in lockstep.
+        await asyncio.sleep(2 ** (attempt - 1) * (1.0 + random.random() * 0.25))
+
 
 # Keyed by event loop — see the matching comment in stac.py: each Celery
 # task runs in its own loop and httpx clients are loop-affine.
@@ -101,8 +154,7 @@ async def search_usgs_topo_products(
         "outputFormat": "JSON",
     }
 
-    client = _get_tnm_client()
-    resp = await client.get(TNM_API_URL, params=params)
+    resp = await _get_with_retry(_get_tnm_client(), params)
     resp.raise_for_status()
     data = resp.json()
 

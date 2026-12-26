@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.services import usgs_topo
@@ -183,3 +185,84 @@ async def test_cap_check_counts_raw_products_not_geotiff_survivors(
         await _search_returning(items, 10)
 
     assert "TNM query hit its row cap" in caplog.text
+
+
+# ── Asking again after a gateway timeout (SA-13, CA-12) ──────────────────────
+
+_REQUEST = httpx.Request("GET", usgs_topo.TNM_API_URL)
+
+
+def _answer(status: int, items: list[dict[str, Any]] | None = None) -> httpx.Response:
+    return httpx.Response(status, json={"items": items or []}, request=_REQUEST)
+
+
+@pytest.fixture
+def no_waiting() -> Iterator[AsyncMock]:
+    with patch.object(usgs_topo.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+        yield sleep
+
+
+async def _search_through(answers: list[Any]) -> tuple[usgs_topo.TopoSearchResult, MagicMock]:
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=answers)
+    with patch.object(usgs_topo, "_get_tnm_client", return_value=client):
+        return await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40)), client
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_timeout_is_asked_again(no_waiting: AsyncMock) -> None:
+    """Delete-the-fix: `_get_with_retry`, back to one `client.get`. The 504 is
+    the one TNM's gateway sent on 2026-12-26; the same query then answered."""
+    sheet = _sheet("over", "1955-01-01", _OVER)
+
+    result, client = await _search_through([_answer(504), _answer(504), _answer(200, [sheet])])
+
+    assert [i["sourceId"] for i in result.items] == ["over"]
+    assert client.get.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_a_read_timeout_is_asked_again(no_waiting: AsyncMock) -> None:
+    result, client = await _search_through([httpx.ReadTimeout("slow"), _answer(200)])
+
+    assert result.items == []
+    assert client.get.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_search_that_never_answers_fails_and_is_not_empty(
+    no_waiting: AsyncMock,
+) -> None:
+    """Four attempts, then the failure the caller records. Not "no maps"."""
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        await _search_through([_answer(504)] * 5)
+
+    assert raised.value.response.status_code == 504
+    assert no_waiting.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_not_asked_again(no_waiting: AsyncMock) -> None:
+    """A 4xx is an answer about the request. Asking again changes nothing."""
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=[_answer(400), _answer(200)])
+    with (
+        patch.object(usgs_topo, "_get_tnm_client", return_value=client),
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40))
+
+    assert client.get.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_no_attempt_starts_once_the_time_budget_is_spent(no_waiting: AsyncMock) -> None:
+    """Each attempt here takes 60 s, so the second is the last."""
+    clock = iter(range(0, 6000, 60))
+    with (
+        patch.object(usgs_topo.time, "monotonic", side_effect=lambda: next(clock)),
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        await _search_through([_answer(504)] * 5)
+
+    assert no_waiting.await_count == 1
