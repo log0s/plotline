@@ -21,7 +21,7 @@ from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from shapely.geometry import Point
+from shapely.geometry import Point, box, shape
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform
 
@@ -786,8 +786,6 @@ def filter_items_containing_point(
     whose items PC would not serve at all, and a missing field is not
     evidence of missing coverage.
     """
-    from shapely.geometry import shape
-
     point = Point(lng, lat)
     result = []
     for item in items:
@@ -929,21 +927,25 @@ def select_naip_items(
     items: list[dict[str, object]],
     viewport: tuple[float, float, float, float] | None = None,
     *,
-    max_tiles_per_year: int = 3,
+    max_tiles_per_year: int = 4,
     coverage_target: float = 0.95,
 ) -> list[list[dict[str, object]]]:
     """Select NAIP tiles per year, grouped as mosaics.
 
     Returns a list of groups, one per year. Each group contains 1 to
     ``max_tiles_per_year`` tiles selected greedily to maximise coverage of
-    the supplied ``viewport`` bbox. If ``viewport`` is None, falls back to
-    a single tile per year closest to mid-summer (legacy behaviour).
+    the supplied ``viewport`` bbox. If ``viewport`` is None, or has no area,
+    falls back to a single tile per year closest to mid-summer (legacy
+    behaviour).
 
     Within a year, the first tile is the one with the largest viewport
     overlap (tie-broken by proximity to mid-summer, day 196 ≈ July 15).
-    Subsequent tiles are added only if they cover a portion of the
-    viewport not yet covered by already-selected tiles, and up to
-    ``coverage_target`` fraction of the viewport is covered.
+    Each later tile is the one that covers most of what is still uncovered,
+    and tiles are added until ``coverage_target`` of the viewport is covered,
+    no tile adds anything, or the group is full.
+
+    Four tiles, because quads meet four to a corner: with three, an address
+    near a corner always had one quadrant of its view missing (R1, NAVY).
     """
     target_doy = 196
     # Keyed by the shared group_key encoding, not a bare int: this is the
@@ -956,113 +958,98 @@ def select_naip_items(
             continue
         by_year[encode_group_key("year", _capture_date(item))].append(item)
 
+    view = _viewport_polygon(viewport)
     groups: list[list[dict[str, object]]] = []
-
     for year in sorted(by_year.keys()):
         year_items = by_year[year]
-
-        if viewport is None:
-            # Legacy single-tile behaviour
-            pick = min(year_items, key=lambda i: abs(_doy(i) - target_doy))
-            groups.append([pick])
+        if view is None:
+            groups.append([min(year_items, key=lambda i: abs(_doy(i) - target_doy))])
             continue
-
-        viewport_area = (viewport[2] - viewport[0]) * (viewport[3] - viewport[1])
-        if viewport_area <= 0:
-            pick = min(year_items, key=lambda i: abs(_doy(i) - target_doy))
-            groups.append([pick])
-            continue
-
-        # Greedy: pick tile with best remaining-viewport coverage, breaking
-        # ties by proximity to mid-summer.
-        remaining = viewport
-        selected_for_year: list[dict[str, object]] = []
-        candidates = list(year_items)
-
-        while candidates and len(selected_for_year) < max_tiles_per_year:
-
-            def score(
-                item: dict[str, object],
-                _remaining: tuple[float, float, float, float] = remaining,
-            ) -> tuple[float, float]:
-                bbox = item.get("bbox")
-                if not isinstance(bbox, list) or len(bbox) < 4:
-                    return (0.0, float(abs(_doy(item) - target_doy)))
-                ib = (
-                    float(bbox[0]),
-                    float(bbox[1]),
-                    float(bbox[2]),
-                    float(bbox[3]),
-                )
-                area = _bbox_intersection_area(ib, _remaining)
-                # Maximize area, minimize doy distance
-                return (-area, float(abs(_doy(item) - target_doy)))
-
-            best = min(candidates, key=score)
-            best_bbox = best.get("bbox")
-            if not isinstance(best_bbox, list) or len(best_bbox) < 4:
-                # No bbox to reason about; just take it and stop
-                selected_for_year.append(best)
-                break
-            best_ibox = (
-                float(best_bbox[0]),
-                float(best_bbox[1]),
-                float(best_bbox[2]),
-                float(best_bbox[3]),
-            )
-            gain = _bbox_intersection_area(best_ibox, remaining)
-            if gain <= 0 and selected_for_year:
-                break
-            selected_for_year.append(best)
-            candidates.remove(best)
-
-            # Check if we've covered enough of the viewport. We approximate
-            # "remaining uncovered" by shrinking the tracked rectangle to
-            # the portion of the viewport not covered by the selected
-            # tile's bbox. This is an approximation (a union of tiles is
-            # not a rectangle), but good enough for a few-tile mosaic.
-            covered_so_far = sum(
-                _bbox_intersection_area(
-                    (
-                        float(sb[0]),
-                        float(sb[1]),
-                        float(sb[2]),
-                        float(sb[3]),
-                    ),
-                    viewport,
-                )
-                for s in selected_for_year
-                if isinstance((sb := s.get("bbox")), list) and len(sb) >= 4
-            )
-            if covered_so_far / viewport_area >= coverage_target:
-                break
-
-            # Update `remaining` to the sub-rectangle not covered by the
-            # selected tile along the axis where the tile overlap is largest.
-            tile_w, tile_s, tile_e, tile_n = best_ibox
-            rw, rs, re_, rn = remaining
-            # Choose the residual rectangle with the largest area: the
-            # strip of remaining viewport that lies outside the tile
-            # horizontally or vertically, whichever is bigger.
-            residuals = []
-            if tile_e < re_:
-                residuals.append((max(tile_e, rw), rs, re_, rn))
-            if tile_w > rw:
-                residuals.append((rw, rs, min(tile_w, re_), rn))
-            if tile_n < rn:
-                residuals.append((rw, max(tile_n, rs), re_, rn))
-            if tile_s > rs:
-                residuals.append((rw, rs, re_, min(tile_s, rn)))
-            if not residuals:
-                break
-            remaining = max(
-                residuals,
-                key=lambda r: max(0.0, (r[2] - r[0])) * max(0.0, (r[3] - r[1])),
-            )
-
-        groups.append(selected_for_year)
-
+        groups.append(
+            _cover_viewport(year_items, view, max_tiles_per_year, coverage_target, target_doy)
+        )
     return groups
+
+
+def _viewport_polygon(
+    viewport: tuple[float, float, float, float] | None,
+) -> BaseGeometry | None:
+    """The viewport as a polygon, or None when there is no area to cover."""
+    if viewport is None:
+        return None
+    west, south, east, north = viewport
+    if east <= west or north <= south:
+        return None
+    return box(west, south, east, north)
+
+
+def _tile_footprint(item: dict[str, object]) -> BaseGeometry | None:
+    """What a tile really covers: its geometry, else its bbox, else None.
+
+    The geometry comes first for the reason ``filter_items_containing_point``
+    gives: a bbox is the envelope of the footprint and overstates it.
+    """
+    geometry = item.get("geometry")
+    if isinstance(geometry, dict) and geometry.get("type"):
+        try:
+            footprint = shape(geometry)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            footprint = None
+        if footprint is not None and footprint.is_valid and not footprint.is_empty:
+            return footprint
+    bbox = item.get("bbox")
+    if not isinstance(bbox, list) or len(bbox) < 4:
+        return None
+    try:
+        west, south, east, north = (float(v) for v in bbox[:4])
+    except (TypeError, ValueError):
+        return None
+    if east <= west or north <= south:
+        return None
+    return box(west, south, east, north)
+
+
+def _cover_viewport(
+    year_items: list[dict[str, object]],
+    view: BaseGeometry,
+    max_tiles: int,
+    coverage_target: float,
+    target_doy: int,
+) -> list[dict[str, object]]:
+    """Greedy cover of ``view``: each pick is the tile that adds the most.
+
+    ``uncovered`` is the real remainder, a polygon with whatever shape the
+    picked tiles leave. It used to be one rectangle, which dropped an arm of
+    an L-shaped remainder, beside a running sum of each tile's share of the
+    view, which counted the overlap between neighbours twice and reached the
+    target before the view was covered. 56 of 368 local cards were short of
+    their view that way (R1).
+    """
+    footprints = {id(item): _tile_footprint(item) for item in year_items}
+
+    def gain(item: dict[str, object], uncovered: BaseGeometry) -> float:
+        footprint = footprints[id(item)]
+        return 0.0 if footprint is None else float(footprint.intersection(uncovered).area)
+
+    uncovered = view
+    picked: list[dict[str, object]] = []
+    candidates = list(year_items)
+    while candidates and len(picked) < max_tiles:
+        gains = {id(item): gain(item, uncovered) for item in candidates}
+        best = min(candidates, key=lambda i: (-gains[id(i)], abs(_doy(i) - target_doy)))
+        footprint = footprints[id(best)]
+        if footprint is None:
+            # Nothing to reason about: take it and stop, as before.
+            picked.append(best)
+            break
+        if picked and gains[id(best)] <= 0:
+            break
+        picked.append(best)
+        candidates.remove(best)
+        uncovered = uncovered.difference(footprint)
+        if 1 - uncovered.area / view.area >= coverage_target:
+            break
+    return picked
 
 
 def select_landsat_items(items: list[dict[str, object]]) -> list[list[dict[str, object]]]:
@@ -1499,8 +1486,6 @@ def extract_footprint_wkt(item: dict[str, object]) -> tuple[str | None, str | No
     one. Every write path reaches the repair through here, because this is
     the single function all of them already call.
     """
-    from shapely.geometry import shape
-
     geometry = item.get("geometry")
     if not isinstance(geometry, dict) or not geometry.get("type"):
         return None, "item carries no geometry"

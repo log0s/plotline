@@ -101,6 +101,234 @@ def test_select_naip_prefers_mid_summer() -> None:
     assert groups[0][0]["properties"]["datetime"][:10] == "2019-07-20"
 
 
+# ── NAIP mosaic selection over a viewport (R1, NAVY) ─────────────────────────
+#
+# The only path production takes: `_search_and_persist_source` always passes a
+# viewport. The nine cases are R1's, from the second audit's STATUS.md. Cases 4
+# and 9 assert the correct result; the selector they were written against
+# stopped at three tiles and kept one rectangle of what was left.
+
+_VIEW = (0.0, 0.0, 1.0, 1.0)
+_MID_SUMMER = "2020-07-15T00:00:00Z"
+
+
+def _tile(
+    tile_id: str,
+    west: float,
+    south: float,
+    east: float,
+    north: float,
+    dt: str = _MID_SUMMER,
+) -> dict:
+    return {
+        "id": tile_id,
+        "bbox": [west, south, east, north],
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+                [[west, south], [east, south], [east, north], [west, north], [west, south]]
+            ],
+        },
+        "properties": {"datetime": dt},
+    }
+
+
+def _picked(items: list[dict], max_tiles_per_year: int | None = None) -> list[str]:
+    if max_tiles_per_year is None:
+        groups = select_naip_items(items, _VIEW)
+    else:
+        groups = select_naip_items(items, _VIEW, max_tiles_per_year=max_tiles_per_year)
+    assert len(groups) == 1
+    return [str(tile["id"]) for tile in groups[0]]
+
+
+def _view_covered(items: list[dict], picked: list[str]) -> float:
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    footprints = [box(*i["bbox"]) for i in items if i["id"] in picked]
+    return float(unary_union(footprints).intersection(box(*_VIEW)).area)
+
+
+def test_naip_one_tile_over_the_whole_view_is_a_group_of_one() -> None:
+    """Case 1. A second tile is not taken when nothing is left to cover."""
+    items = [_tile("whole", -1, -1, 2, 2), _tile("also-there", 0.5, -1, 2, 2)]
+
+    assert _picked(items) == ["whole"]
+
+
+def test_naip_two_tiles_straddling_the_view_are_both_taken_larger_first() -> None:
+    """Case 2. The primary is the tile with the larger share of the view."""
+    items = [_tile("east", 0.7, -1, 2, 2), _tile("west", -1, -1, 0.7, 2)]
+
+    assert _picked(items) == ["west", "east"]
+
+
+def test_naip_equal_overlap_goes_to_the_tile_nearer_mid_summer() -> None:
+    """Case 3. Day 196 is 15 July."""
+    items = [
+        _tile("april", -1, -1, 2, 2, dt="2020-04-01T00:00:00Z"),
+        _tile("july", -1, -1, 2, 2, dt="2020-07-20T00:00:00Z"),
+    ]
+
+    assert _picked(items) == ["july"]
+
+
+def _five_strips() -> list[dict]:
+    """Five north-south strips, each a fifth of the view."""
+    return [_tile(f"strip-{n}", n / 5, -1, (n + 1) / 5, 2) for n in range(5)]
+
+
+def test_naip_a_group_holds_at_most_four_tiles() -> None:
+    """Case 4. Five tiles are each needed and four reach 80%: exactly four."""
+    picked = _picked(_five_strips())
+
+    assert len(picked) == 4
+
+
+def test_naip_max_tiles_per_year_is_respected() -> None:
+    """Case 4, the parameter."""
+    assert len(_picked(_five_strips(), max_tiles_per_year=3)) == 3
+
+
+def test_naip_four_quads_meeting_inside_the_view_are_all_taken() -> None:
+    """NAVY. Delete-the-fix: `max_tiles_per_year: int = 4`.
+
+    Quads meet four to a corner. With three tiles the south-west quadrant of
+    this view is never drawn, which is the black corner on the Navy Yard card.
+    The quads overlap their neighbours, as NAIP's do.
+    """
+    items = [
+        _tile("ne", 0.25, 0.25, 2, 2),
+        _tile("se", 0.25, -1, 2, 0.35),
+        _tile("nw", -1, 0.25, 0.35, 2),
+        _tile("sw", -1, -1, 0.35, 0.35),
+    ]
+
+    picked = _picked(items)
+
+    assert picked == ["ne", "se", "nw", "sw"]
+    assert _view_covered(items, picked) == pytest.approx(1.0)
+
+
+def test_naip_stops_at_the_coverage_target() -> None:
+    """Case 5. Two tiles reach 96%; the third would add the rest and is not
+    taken."""
+    items = [
+        _tile("west", -1, -1, 0.6, 2),
+        _tile("middle", 0.6, -1, 0.96, 2),
+        _tile("east", 0.96, -1, 2, 2),
+    ]
+
+    assert _picked(items) == ["west", "middle"]
+
+
+def test_naip_a_tile_that_adds_nothing_is_not_taken() -> None:
+    """Case 6. The second tile lies inside the first; 40% of the view stays
+    uncovered and the group still ends at one."""
+    items = [_tile("west", -1, -1, 0.6, 2), _tile("inside-west", 0.1, 0.1, 0.5, 0.9)]
+
+    assert _picked(items) == ["west"]
+
+
+@pytest.mark.parametrize("viewport", [(0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0)])
+def test_naip_a_viewport_with_no_area_gets_the_single_mid_summer_tile(
+    viewport: tuple[float, float, float, float],
+) -> None:
+    """Case 7. Zero and negative width."""
+    items = [
+        _tile("april", -1, -1, 2, 2, dt="2020-04-01T00:00:00Z"),
+        _tile("july", -1, -1, 0.1, 0.1, dt="2020-07-20T00:00:00Z"),
+    ]
+
+    groups = select_naip_items(items, viewport)
+
+    assert [[t["id"] for t in g] for g in groups] == [["july"]]
+
+
+@pytest.mark.parametrize("bbox", [None, [0.0, 0.0], ["west", 0.0, 1.0, 1.0]])
+def test_naip_a_tile_with_no_usable_bbox_scores_zero_and_ends_the_group(
+    bbox: object,
+) -> None:
+    """Case 8. Alone in its year it is the year's one tile. Beside tiles that
+    can be placed it comes after them, and nothing is taken after it."""
+    unplaced = {"id": "unplaced", "bbox": bbox, "properties": {"datetime": _MID_SUMMER}}
+    west = _tile("west", -1, -1, 0.6, 2)
+    inside_west = _tile("inside-west", 0.1, 0.1, 0.5, 0.9, dt="2020-09-01T00:00:00Z")
+
+    assert _picked([unplaced]) == ["unplaced"]
+    assert _picked([unplaced, inside_west, west]) == ["west", "unplaced"]
+
+
+def test_naip_an_l_shaped_remainder_is_covered_on_both_arms() -> None:
+    """Case 9, written first. Delete-the-fix: `uncovered.difference(footprint)`.
+
+    The corner tile leaves an L: a strip to the east and a strip to the north.
+    The old selector kept one rectangle of it, the east strip, scored the
+    north-west tile at zero against that rectangle and stopped at two tiles
+    with 79% of the view covered.
+    """
+    items = [
+        _tile("corner", -1, -1, 0.7, 0.7),
+        _tile("east", 0.7, -1, 2, 2),
+        _tile("north-west", -1, 0.7, 0.7, 2),
+    ]
+
+    picked = _picked(items)
+
+    assert picked == ["corner", "east", "north-west"]
+    assert _view_covered(items, picked) == pytest.approx(1.0)
+
+
+def test_naip_overlap_between_neighbours_is_not_counted_twice() -> None:
+    """R1's first cause. Delete-the-fix: measuring `uncovered`, not a sum.
+
+    "west" covers 80% and "south-east" overlaps the view by 30%. The shares
+    sum to 110%, so the old selector stopped here, sure of 95%, with 92%
+    covered and a slot free.
+    """
+    items = [
+        _tile("west", -1, -1, 0.8, 2),
+        _tile("south-east", 0.5, -1, 2, 0.6),
+        _tile("north-east", 0.7, 0.5, 2, 2),
+    ]
+
+    picked = _picked(items)
+
+    assert picked == ["west", "south-east", "north-east"]
+    assert _view_covered(items, picked) == pytest.approx(1.0)
+
+
+def test_naip_coverage_is_measured_on_the_footprint_not_its_envelope() -> None:
+    """A tile's bbox is the envelope of its footprint. This one's bbox covers
+    the whole view and its footprint covers the lower-left half."""
+    half = _tile("half", -1, -1, 2, 2)
+    half["bbox"] = [0.0, 0.0, 1.0, 1.0]
+    half["geometry"]["coordinates"] = [[[0, 0], [1, 0], [0, 1], [0, 0]]]
+    other_half = _tile("other-half", 0, 0, 1, 1)
+    other_half["geometry"]["coordinates"] = [[[1, 0], [1, 1], [0, 1], [1, 0]]]
+
+    assert sorted(_picked([half, other_half])) == ["half", "other-half"]
+
+
+def test_naip_an_unreadable_geometry_falls_back_to_the_bbox() -> None:
+    tile = _tile("west", -1, -1, 0.6, 2)
+    tile["geometry"] = {"type": "Polygon", "coordinates": "nonsense"}
+
+    assert _picked([tile, _tile("east", 0.6, -1, 2, 2)]) == ["west", "east"]
+
+
+def test_naip_years_are_selected_apart_in_order() -> None:
+    items = [
+        _tile("b-2021", -1, -1, 2, 2, dt="2021-07-15T00:00:00Z"),
+        _tile("a-2019", -1, -1, 2, 2, dt="2019-07-15T00:00:00Z"),
+    ]
+
+    groups = select_naip_items(items, _VIEW)
+
+    assert [[t["id"] for t in g] for g in groups] == [["a-2019"], ["b-2021"]]
+
+
 # ── Landsat item selection ─────────────────────────────────────────────────────
 
 
