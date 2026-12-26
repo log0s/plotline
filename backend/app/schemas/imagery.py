@@ -12,6 +12,10 @@ class TriggerTimelineResponse(BaseModel):
     """Response when triggering a new timeline fetch."""
 
     timeline_request_id: uuid.UUID
+    # Set when `timeline_request_id` is a finished run and another run for the
+    # parcel is queued or processing above it. The page polls it and loads
+    # its data again when it ends (STATUS.md RT-1).
+    refresh_request_id: uuid.UUID | None = None
 
 
 class TimelineRequestTaskResponse(BaseModel):

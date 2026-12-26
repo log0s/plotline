@@ -98,7 +98,11 @@ def trigger_timeline(
     if parcel:
         request = imagery_service.start_backfill_if_due(db, parcel, request)
 
-    return TriggerTimelineResponse(timeline_request_id=request.id)
+    running = imagery_service.run_in_flight_above(db, parcel_id, request)
+    return TriggerTimelineResponse(
+        timeline_request_id=request.id,
+        refresh_request_id=running.id if running else None,
+    )
 
 
 @router.get(

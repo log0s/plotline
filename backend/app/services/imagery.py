@@ -833,6 +833,27 @@ def start_backfill_if_due(db: Session, parcel: Parcel, current: TimelineRequest)
     return current
 
 
+def run_in_flight_above(
+    db: Session, parcel_id: uuid.UUID, followed: TimelineRequest
+) -> TimelineRequest | None:
+    """The run in flight above the finished run a page follows (RT-1).
+
+    ``start_backfill_if_due`` answers with the finished run, so the page loads
+    once and does not poll. A run above it, of any scope, started by this
+    visit or already in flight, adds its rows after that. The page is given
+    its id so it can ask again when that run ends.
+
+    None when the page follows a run in flight: that run is the one it polls.
+    None for a stranded holder: nothing will end it for the page to see.
+    """
+    if followed.status not in _FINISHED_STATUSES:
+        return None
+    running = _find_inflight_request(db, parcel_id)
+    if running is None or _is_stale_inflight(running):
+        return None
+    return running
+
+
 def _ledger_backfill_sources(db: Session, parcel_id: uuid.UUID) -> set[str]:
     """Task sources with at least one group the retry policy says to retry."""
     from app.services import ledger as ledger_service

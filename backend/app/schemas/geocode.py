@@ -71,3 +71,10 @@ class GeocodeResponse(BaseModel):
         default=None,
         description="ID of the queued or existing imagery timeline request — poll for status",
     )
+    refresh_request_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Set when timeline_request_id is a finished run and another run for the "
+            "parcel is queued or processing above it — poll it, then load the data again"
+        ),
+    )

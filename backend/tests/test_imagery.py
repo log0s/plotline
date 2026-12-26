@@ -2683,6 +2683,121 @@ def test_the_trigger_answers_with_the_full_run_when_a_scoped_backfill_starts(
     assert dispatch.call_args.args[1].sources == ["landsat"]
 
 
+# ── The run above the one a page follows (STATUS.md RT-1) ────────────────────
+#
+# The two routes answer with the finished run, so the page does not poll. The
+# second id is what lets an open page learn that a run above it has ended.
+
+
+def test_the_trigger_names_the_backfill_it_started(client: TestClient, db: Session) -> None:
+    """RT-1, started by this call, scoped.
+
+    Delete-the-fix: drop ``refresh_request_id`` from the trigger's answer and
+    the field is null.
+    """
+    from app.services import imagery
+
+    parcel, full_run, _ = _ledger_backfill_parcel(db)
+
+    with (
+        patch.object(db, "get", return_value=parcel),
+        patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch,
+    ):
+        resp = client.post(f"/api/v1/parcels/{parcel.id}/timeline")  # type: ignore[attr-defined]  # SimpleNamespace
+
+    body = resp.json()
+    assert body["timeline_request_id"] == str(full_run.id)  # type: ignore[attr-defined]  # the helper returns objects
+    assert body["refresh_request_id"] == str(dispatch.call_args.args[1].id)
+    assert body["refresh_request_id"] != body["timeline_request_id"]
+
+
+@pytest.mark.parametrize("origin", ["backfill", "heal"])
+def test_the_trigger_names_a_run_already_in_flight_above_the_finished_one(
+    client: TestClient, db: Session, origin: str
+) -> None:
+    """RT-1 on the visit after: nothing is started, and the run that is
+    already in flight is the one named.
+
+    Delete-the-fix: make ``run_in_flight_above`` return None.
+    """
+    from app.services import imagery
+
+    parcel, finished = _backfill_setup(db, "complete")
+    running = _full_run_in_flight(db, parcel.id, origin)  # type: ignore[attr-defined]  # SimpleNamespace
+
+    with (
+        patch.object(db, "get", return_value=parcel),
+        patch.object(imagery, "dispatch_timeline_task") as dispatch,
+    ):
+        resp = client.post(f"/api/v1/parcels/{parcel.id}/timeline")  # type: ignore[attr-defined]  # as above
+
+    body = resp.json()
+    assert body["timeline_request_id"] == str(finished.id)  # type: ignore[attr-defined]  # the helper returns objects
+    assert body["refresh_request_id"] == str(running.id)  # type: ignore[attr-defined]  # ORM object
+    dispatch.assert_not_called()
+
+
+def test_the_trigger_names_no_second_run_when_nothing_is_in_flight(
+    client: TestClient, db: Session
+) -> None:
+    """A finished parcel with nothing due: the page has all there is."""
+    from app.services import imagery
+
+    parcel, finished = _backfill_setup(db, "complete")
+
+    with (
+        patch.object(db, "get", return_value=parcel),
+        patch.object(imagery, "dispatch_timeline_task") as dispatch,
+    ):
+        resp = client.post(f"/api/v1/parcels/{parcel.id}/timeline")  # type: ignore[attr-defined]  # SimpleNamespace
+
+    body = resp.json()
+    assert body["timeline_request_id"] == str(finished.id)  # type: ignore[attr-defined]  # the helper returns objects
+    assert body["refresh_request_id"] is None
+    dispatch.assert_not_called()
+
+
+def test_a_first_run_in_flight_has_no_second_run(db: Session) -> None:
+    """The page already polls the run it follows. Naming it twice would have
+    the page load everything again when it ends.
+
+    Delete-the-fix: drop the finished-status guard in ``run_in_flight_above``
+    and the run names itself.
+    """
+    from app.services import imagery
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "2 First Run Rd")
+    running = _full_run_in_flight(db, parcel_id, "user")
+
+    assert imagery.run_in_flight_above(db, parcel_id, running) is None  # type: ignore[arg-type]  # ORM object typed as object by the helper
+
+
+def test_a_stranded_run_is_not_named_as_the_second_run(db: Session) -> None:
+    """A holder nothing is running will not end while the page watches.
+
+    Delete-the-fix: drop the stale check and the stranded run is returned.
+    """
+    from app.models.parcels import TimelineRequest
+    from app.services import imagery
+    from app.services.admission import STALE_INFLIGHT
+
+    parcel, finished = _backfill_setup(db, "complete")
+    stranded = TimelineRequest(
+        id=uuid.uuid4(),
+        parcel_id=parcel.id,  # type: ignore[attr-defined]  # SimpleNamespace
+        status="processing",
+        origin="backfill",
+        sources=["landsat"],
+        created_at=datetime.now(UTC) - STALE_INFLIGHT - timedelta(minutes=5),
+        updated_at=datetime.now(UTC) - STALE_INFLIGHT - timedelta(minutes=5),
+    )
+    db.add(stranded)
+    db.commit()
+
+    assert imagery.run_in_flight_above(db, parcel.id, finished) is None  # type: ignore[attr-defined, arg-type]  # SimpleNamespace; ORM object typed as object by the helper
+
+
 # ── A tile matches its scene (STATUS.md NV-07) ───────────────────────────────
 #
 # A re-run repoints a served row at another scene and keeps the row's id, so

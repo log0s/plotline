@@ -361,7 +361,7 @@ async def geocode_address(
     # 3. Kick off imagery timeline fetch (idempotent — reuses an in-flight
     #    or complete request when one exists). DB errors here are non-fatal:
     #    the geocode result is still returned, just without a timeline id.
-    def _ensure_timeline_request() -> uuid.UUID | None:
+    def _ensure_timeline_request() -> tuple[uuid.UUID | None, uuid.UUID | None]:
         try:
             timeline_req, is_new_request = imagery_service.get_or_create_timeline_request(
                 db, parcel.id
@@ -369,10 +369,11 @@ async def geocode_address(
 
             if is_new_request:
                 imagery_service.dispatch_timeline_task(db, timeline_req)
-            else:
-                timeline_req = imagery_service.start_backfill_if_due(db, parcel, timeline_req)
+                return timeline_req.id, None
 
-            return timeline_req.id
+            timeline_req = imagery_service.start_backfill_if_due(db, parcel, timeline_req)
+            running = imagery_service.run_in_flight_above(db, parcel.id, timeline_req)
+            return timeline_req.id, running.id if running else None
         except AdmissionRefused as exc:
             # The parcel was admitted a moment ago; the queue filled in
             # between. The page still renders from the parcel row and the
@@ -381,15 +382,15 @@ async def geocode_address(
                 "Timeline dispatch refused after parcel creation",
                 extra={"parcel_id": str(parcel.id), "reason": exc.reason},
             )
-            return None
+            return None, None
         except SQLAlchemyError as exc:
             logger.error(
                 "Failed to create timeline request",
                 extra={"parcel_id": str(parcel.id), "error": str(exc)},
             )
-            return None
+            return None, None
 
-    timeline_request_id = await run_in_threadpool(_ensure_timeline_request)
+    timeline_request_id, refresh_request_id = await run_in_threadpool(_ensure_timeline_request)
 
     return GeocodeResponse(
         parcel_id=parcel.id,
@@ -400,4 +401,5 @@ async def geocode_address(
         census_tract=parcel.census_tract_id,
         is_new=is_new,
         timeline_request_id=timeline_request_id,
+        refresh_request_id=refresh_request_id,
     )

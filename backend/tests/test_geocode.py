@@ -175,6 +175,90 @@ def test_geocode_answers_with_the_full_run_when_a_scoped_backfill_starts(
     assert dispatch.call_args.args[1] is backfill
 
 
+def test_geocode_names_the_run_in_flight_above_the_finished_one(
+    client: TestClient,
+) -> None:
+    """RT-1: the search that starts a backfill is told its id, so the page
+    can show what it adds without a reload.
+
+    Delete-the-fix: drop ``refresh_request_id`` from the geocode answer and
+    the field is null.
+    """
+    mock_parcel, _ = make_mock_parcel(is_new=False)
+    full_run = _mock_timeline_request()
+    full_run.status = "complete"
+    backfill = _mock_timeline_request()
+
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ),
+        patch(
+            "app.api.v1.geocode.parcels_service.get_or_create_parcel",
+            return_value=(mock_parcel, False),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.get_or_create_timeline_request",
+            return_value=(full_run, False),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.start_backfill_if_due",
+            return_value=full_run,
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.run_in_flight_above",
+            return_value=backfill,
+        ) as above,
+    ):
+        response = client.post(
+            "/api/v1/geocode",
+            json={"address": "1600 Pennsylvania Ave NW, Washington DC"},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["timeline_request_id"] == str(full_run.id)
+    assert body["refresh_request_id"] == str(backfill.id)
+    assert above.call_args.args[1:] == (mock_parcel.id, full_run)
+
+
+def test_a_new_run_has_no_second_run(client: TestClient) -> None:
+    """A first search follows the run it started, and only that run."""
+    mock_parcel, _ = make_mock_parcel(is_new=True)
+    new_run = _mock_timeline_request()
+
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ),
+        patch(
+            "app.api.v1.geocode.parcels_service.get_or_create_parcel",
+            return_value=(mock_parcel, True),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.get_or_create_timeline_request",
+            return_value=(new_run, True),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.dispatch_timeline_task",
+            return_value=True,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/geocode",
+            json={"address": "1600 Pennsylvania Ave NW, Washington DC"},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["timeline_request_id"] == str(new_run.id)
+    assert body["refresh_request_id"] is None
+
+
 def test_geocode_address_not_found_returns_422(client: TestClient) -> None:
     """An address that can't be geocoded returns 422."""
     with (
