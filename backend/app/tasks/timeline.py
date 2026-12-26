@@ -858,7 +858,14 @@ async def _search_and_persist_topo(
     # reconcile as ids, as the NAIP gate's are: filtering alone stops new
     # wrong cards, and the reconcile never deletes a period this run did not
     # select, so a neighbouring sheet stored by an earlier run would stay.
-    rejected = topo_service.sheets_not_containing_point(raw_items, lat, lng)
+    #
+    # Not from an answer cut at the row cap. TNM sorts by title, so the sheet
+    # over the parcel can be past the cut while its neighbours are inside it:
+    # "no sheet in the response contains the parcel" is then no evidence, and
+    # the stored card stays until an answer that is whole says otherwise.
+    rejected = (
+        {} if search.truncated else topo_service.sheets_not_containing_point(raw_items, lat, lng)
+    )
     selected_decades = {
         imagery_service.encode_group_key("decade", year)
         for item in selected

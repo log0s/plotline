@@ -765,6 +765,39 @@ def _store_topo_card(
 
 
 @pytest.mark.asyncio
+async def test_topo_keeps_a_stored_card_when_the_answer_was_cut_at_the_cap(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """Delete-the-fix: `{} if search.truncated` in `_search_and_persist_topo`.
+
+    TNM returns 100 of a dense box's sheets, sorted by title. The sheet over
+    the parcel can be past the cut while the neighbour is inside it, so a cut
+    answer that holds no containing sheet has not shown that none exists.
+    """
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    _store_topo_card(committing_db, parcel_id, "NEXT-DOOR-1955", date(1955, 1, 1))
+
+    await _run_topo(
+        committing_db,
+        parcel_id,
+        request_id,
+        [
+            _topo_product("NEXT-DOOR-1955", "1955-01-01", _SHEET_NEXT_DOOR),
+            _topo_product("OVER-1963", "1963-01-01"),
+        ],
+        truncated=True,
+    )
+
+    assert _served_topo_items(committing_db, parcel_id) == {
+        "1950s": "NEXT-DOOR-1955",
+        "1960s": "OVER-1963",
+    }
+    rows = _ledger_rows(committing_db)
+    assert ("usgs_topo", "1950s") not in rows
+    assert rows[("usgs_topo", "*")]["outcome"] == "indeterminate"
+
+
+@pytest.mark.asyncio
 async def test_topo_removes_the_stored_card_of_a_sheet_it_turned_away(
     committing_db: sessionmaker[Session],
 ) -> None:
