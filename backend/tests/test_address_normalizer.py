@@ -426,6 +426,18 @@ def test_denver_drops_a_south_record_that_arrives_alone() -> None:
     assert result.keep == [False]
 
 
+def test_denver_keeps_a_west_parcel_on_its_own_street() -> None:
+    """CA-7: the Census answered "1900 W 32nd Ave" with the W kept, so a W
+    parcel is matched on its W and Denver's rule has nothing to add."""
+    records = ["1900 W 32ND AVE", "1900 W 32nd Ave 2", "1900 E 32ND AVE", "1900 32ND AVE"]
+
+    result = match_records(
+        "1900 W 32ND AVE, DENVER, CO, 80211", records, implied_directions=_DENVER
+    )
+
+    assert result.keep == [True, True, False, True]
+
+
 def test_one_extra_direction_is_kept_where_the_county_is_not_known() -> None:
     result = match_records("100 MAIN ST", ["100 N MAIN ST", "100 MAIN ST", "100 N MAIN ST 2"])
 

@@ -241,9 +241,10 @@ class DenverAdapter(CountyAdapter):
     # ASSUMPTION, read from the Census geocoder on 2026-12-25: it answered
     # "1600 N Broadway", "1500 N Pearl St" and "1437 N Bannock St" with no
     # direction, "8340 E Northfield Blvd" likewise, and kept the S on
-    # "1600 S Broadway" and "1500 S Pearl St". If the Census ever drops an S
-    # or a W here, that parcel's permits are all rejected: the task shows it
-    # as rows returned and none matched. W was not sampled.
+    # "1600 S Broadway" and "1500 S Pearl St". Read on 2026-12-26: it kept
+    # the W on "1900 W 32nd Ave" (CA-7). If the Census ever drops an S or a
+    # W here, that parcel's permits are all rejected: the task shows it as
+    # rows returned and none matched.
     implied_directions = frozenset({"N", "E"})
 
     @property
