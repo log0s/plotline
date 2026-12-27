@@ -225,10 +225,12 @@ RETRY_POLICY: dict[tuple[str, str | None], str] = {
     # 2000 six-character tract trim did. Making absence retryable is a
     # decision, so it takes an explicit flag rather than a default.
     ("absent", "api_no_data"): NEEDS_ABSENT_API_FLAG,
-    # The code could not tell absence from truncation at that site. Today
-    # both instances are response caps, and re-running under the same cap
-    # reproduces the same uncertainty — so one retry to rule out a transient,
-    # then it is a code fix (raise the cap, paginate) and not a retry.
+    # The code could not tell absence from truncation at that site. The
+    # instances are response caps, where re-running under the same cap
+    # reproduces the same uncertainty, and a TNM answer with no products for
+    # a parcel with no topo card (TA-7), which may be a fault. So one retry
+    # to rule out a transient, then it is a code fix (raise the cap,
+    # paginate) or a person's read of the logged body, and not a retry.
     ("indeterminate", None): RETRY_ONCE,
     ("ok", None): NEVER,
 }

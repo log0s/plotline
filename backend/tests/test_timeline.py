@@ -1937,7 +1937,9 @@ async def test_fetch_usgs_topo_skips_products_without_source_id() -> None:
         patch(
             "app.tasks.timeline.topo_service.search_usgs_topo_products",
             new_callable=AsyncMock,
-            return_value=topo_service.TopoSearchResult(items=items, truncated=False),
+            return_value=topo_service.TopoSearchResult(
+                items=items, truncated=False, products=len(items)
+            ),
         ),
         patch("app.tasks.timeline.topo_service.select_topo_items", return_value=items),
         patch(
@@ -2000,7 +2002,9 @@ async def test_fetch_usgs_topo_skips_products_with_unparseable_date(
         patch(
             "app.tasks.timeline.topo_service.search_usgs_topo_products",
             new_callable=AsyncMock,
-            return_value=topo_service.TopoSearchResult(items=items, truncated=False),
+            return_value=topo_service.TopoSearchResult(
+                items=items, truncated=False, products=len(items)
+            ),
         ),
         patch("app.tasks.timeline.topo_service.select_topo_items", return_value=items),
         patch(

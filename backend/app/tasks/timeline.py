@@ -864,11 +864,27 @@ async def _search_and_persist_topo(
         _flush_ledger(ledger, timeline_request_id, source_name)
         raise
     except ValueError as exc:
-        # A non-JSON body from TNM. Distinct from a transport failure, and
-        # the only shape left that reaches here.
+        # A 200 that is not an answer: a non-JSON body, or one that carries
+        # an error or no item list (``TopoSearchError``, TA-7). Distinct
+        # from a transport failure, and failed all the same.
         ledger.record(whole, "failed", "other", str(exc))
         _flush_ledger(ledger, timeline_request_id, source_name)
         raise
+
+    # An answer with nothing in it, for a parcel that holds topo cards, is a
+    # failed search (TA-7). TNM sent two such answers on 2026-12-26 for boxes
+    # that held 20 and 49 products an hour later, and they were recorded as
+    # "nothing there", which nothing ever asks about again. Sheets do not
+    # leave the collection, so the cards are the better witness. Nothing is
+    # removed, and the task fails so the next visit asks again.
+    if search.products == 0 and not search.truncated:
+        with SessionLocal() as db:
+            held = imagery_service.count_served_scenes(db, parcel_id, source_name)
+        if held:
+            detail = f"TNM answered with no products for a parcel that holds {held} topo card(s)"
+            ledger.record(whole, "failed", "other", detail)
+            _flush_ledger(ledger, timeline_request_id, source_name)
+            raise topo_service.TopoSearchError(detail)
 
     raw_items = search.items
     selected = topo_service.select_topo_items(raw_items, lat, lng)
@@ -877,10 +893,11 @@ async def _search_and_persist_topo(
     # wrong cards, and the reconcile never deletes a period this run did not
     # select, so a neighbouring sheet stored by an earlier run would stay.
     #
-    # Not from an answer cut at the row cap. TNM sorts by title, so the sheet
-    # over the parcel can be past the cut while its neighbours are inside it:
-    # "no sheet in the response contains the parcel" is then no evidence, and
-    # the stored card stays until an answer that is whole says otherwise.
+    # Not from a cut answer: one past the page bound, or one whose pages did
+    # not add up to TNM's own total. TNM sorts by title, so the sheet over
+    # the parcel can be past the cut while its neighbours are inside it: "no
+    # sheet in the response contains the parcel" is then no evidence, and the
+    # stored card stays until an answer that is whole says otherwise.
     rejected = (
         {} if search.truncated else topo_service.sheets_not_containing_point(raw_items, lat, lng)
     )
@@ -903,10 +920,26 @@ async def _search_and_persist_topo(
         ledger.record(
             whole,
             "indeterminate",
-            "TNM response hit its row cap at usgs_topo.search_usgs_topo_products; "
-            "a decade absent from the response may be truncation",
+            "TNM answer is cut at usgs_topo.search_usgs_topo_products: fewer products "
+            "read than the box holds; a decade absent from it may be truncation",
+        )
+    elif search.products == 0:
+        # The same empty answer, for a parcel with no card to contradict it.
+        # DECIDED (TA-7): not "absent". The collection covers the country,
+        # every one of production's 175 parcels holds topo cards, and the
+        # only empty answers ever read were faults, so an empty answer is
+        # far likelier a fault than the truth and nothing here can tell.
+        # ``indeterminate`` is asked again once by the backfill, and never
+        # becomes ``absent``/``no_scenes``, which is never asked again. The
+        # task still completes with zero: the search did answer.
+        ledger.record(
+            whole,
+            "indeterminate",
+            "TNM answered with no products at usgs_topo.search_usgs_topo_products "
+            "and the parcel holds no topo card; an empty answer may be an upstream fault",
         )
     elif not raw_items:
+        # Products, and none with a GeoTIFF to show.
         ledger.record(whole, "absent", "no_scenes")
     else:
         # A whole answer with sheets in it. Decades alone left the last

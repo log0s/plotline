@@ -133,63 +133,204 @@ def test_the_sheets_turned_away_are_named_by_decade() -> None:
     }
 
 
-# ── Cap-hit warning ──────────────────────────────────────────────────────────
+# ── Paging the search, and checking it against TNM's own count (TA-1) ───────
+#
+# The shape is the one TNM sent on 2026-12-27: ``total`` is the box's count on
+# every page, and ``errors`` is an empty list on a real answer.
+
+_BOX = (-105.0, 39.0, -104.0, 40.0)
+_REQUEST = httpx.Request("GET", usgs_topo.TNM_API_URL)
 
 
-def _mock_client(items: list[dict[str, Any]]) -> MagicMock:
-    resp = MagicMock()
-    resp.json.return_value = {"items": items}
-    resp.raise_for_status = MagicMock()
+def _tnm(
+    items: list[dict[str, Any]],
+    total: int | None,
+    errors: list[str] | None = None,
+) -> httpx.Response:
+    body: dict[str, Any] = {"items": items, "errors": errors or [], "messages": []}
+    if total is not None:
+        body["total"] = total
+    return httpx.Response(200, json=body, request=_REQUEST)
+
+
+def _box_of(count: int) -> list[dict[str, Any]]:
+    return [_product(f"s{i:03d}", "1965-01-01") for i in range(count)]
+
+
+async def _search_pages(
+    pages: list[Any], *, page_size: int = 10, max_pages: int = 5
+) -> tuple[usgs_topo.TopoSearchResult, list[dict[str, Any]]]:
+    """Run one search against these answers. Returns it and each request's params."""
     client = MagicMock()
-    client.get = AsyncMock(return_value=resp)
-    return client
-
-
-async def _search_returning(items: list[dict[str, Any]], max_items: int) -> None:
-    with patch.object(usgs_topo, "_get_tnm_client", return_value=_mock_client(items)):
-        await usgs_topo.search_usgs_topo((-105, 39, -104, 40), max_items=max_items)
+    client.get = AsyncMock(side_effect=pages)
+    with patch.object(usgs_topo, "_get_tnm_client", return_value=client):
+        result = await usgs_topo.search_usgs_topo_products(_BOX, page_size, max_pages)
+    return result, [call.kwargs["params"] for call in client.get.await_args_list]
 
 
 @pytest.mark.asyncio
-async def test_warns_when_tnm_returns_exactly_its_cap(
+async def test_a_box_under_one_page_is_one_request_and_whole() -> None:
+    result, asked = await _search_pages([_tnm(_box_of(9), 9)])
+
+    assert (len(result.items), result.products, result.truncated) == (9, 9, False)
+    # The request this client has always made: no offset.
+    assert asked == [
+        {
+            "datasets": "Historical Topographic Maps",
+            "bbox": "-105.0,39.0,-104.0,40.0",
+            "max": 10,
+            "outputFormat": "JSON",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_box_of_more_than_one_page_is_read_to_its_end() -> None:
+    """Delete-the-fix: one page, and the 15 past the first are never read."""
+    box = _box_of(25)
+
+    result, asked = await _search_pages(
+        [_tnm(box[:10], 25), _tnm(box[10:20], 25), _tnm(box[20:], 25)]
+    )
+
+    assert [i["sourceId"] for i in result.items] == [p["sourceId"] for p in box]
+    assert (result.products, result.truncated) == (25, False)
+    assert [params.get("offset") for params in asked] == [None, 10, 20]
+
+
+@pytest.mark.asyncio
+async def test_a_box_that_ends_on_a_page_boundary_asks_no_further() -> None:
+    box = _box_of(20)
+
+    result, asked = await _search_pages([_tnm(box[:10], 20), _tnm(box[10:], 20)])
+
+    assert (result.products, result.truncated, len(asked)) == (20, False, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_box_past_the_page_bound_is_cut_and_says_so(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    items = [_product(f"s{i}", "1965-01-01") for i in range(10)]
-    with caplog.at_level(logging.WARNING, logger="app.services.usgs_topo"):
-        await _search_returning(items, 10)
+    """The bound is not a way to call a cut answer whole."""
+    box = _box_of(60)
+    pages = [_tnm(box[i : i + 10], 60) for i in range(0, 60, 10)]
 
-    assert "TNM query hit its row cap" in caplog.text
-    record = next(r for r in caplog.records if "hit its row cap" in r.getMessage())
-    assert record.cap == 10  # type: ignore[attr-defined]  # structlog-style extra
+    with caplog.at_level(logging.WARNING, logger="app.services.usgs_topo"):
+        result, asked = await _search_pages(pages, max_pages=5)
+
+    assert (result.products, result.truncated, len(asked)) == (50, True, 5)
+    record = next(r for r in caplog.records if "TNM answer is cut" in r.getMessage())
+    assert (record.read, record.total) == (50, 60)  # type: ignore[attr-defined]  # logging extras
     assert record.resource == "Historical Topographic Maps"  # type: ignore[attr-defined]  # ditto
 
 
 @pytest.mark.asyncio
-async def test_no_warning_below_the_cap(caplog: pytest.LogCaptureFixture) -> None:
-    items = [_product(f"s{i}", "1965-01-01") for i in range(9)]
-    with caplog.at_level(logging.WARNING, logger="app.services.usgs_topo"):
-        await _search_returning(items, 10)
+async def test_pages_that_shifted_between_requests_are_cut_not_whole() -> None:
+    """Titles repeat, so the order is not total. A product read on both pages
+    means another was on neither.
 
-    assert "hit its row cap" not in caplog.text
+    Delete-the-fix: count rows read instead of products, and 20 of 20 is whole.
+    """
+    box = _box_of(20)
+    shifted = [box[9], *box[11:]]
+
+    result, _ = await _search_pages([_tnm(box[:10], 20), _tnm(shifted, 20)])
+
+    assert result.products == 19
+    assert result.truncated is True
+    assert len({i["sourceId"] for i in result.items}) == 19
 
 
 @pytest.mark.asyncio
-async def test_cap_check_counts_raw_products_not_geotiff_survivors(
+async def test_the_cut_check_counts_products_not_geotiff_survivors() -> None:
+    """The GeoTIFF filter runs after the count, so a box whose products mostly
+    lack a GeoTIFF is still read whole, and is still cut past the bound."""
+    box = _box_of(3) + [{"sourceId": f"n{i}", "publicationDate": "1965-01-01"} for i in range(17)]
+
+    whole, _ = await _search_pages([_tnm(box[:10], 20), _tnm(box[10:], 20)])
+    cut, _ = await _search_pages([_tnm(box[:10], 20), _tnm(box[10:], 20)], max_pages=1)
+
+    assert (len(whole.items), whole.products, whole.truncated) == (3, 20, False)
+    assert (len(cut.items), cut.products, cut.truncated) == (3, 10, True)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_with_no_total_falls_back_to_the_full_page_rule() -> None:
+    """What this client did before it read ``total``: a full last page may
+    not be the last."""
+    box = _box_of(25)
+
+    whole, asked = await _search_pages(
+        [_tnm(box[:10], None), _tnm(box[10:20], None), _tnm(box[20:], None)]
+    )
+    cut, _ = await _search_pages([_tnm(box[:10], None), _tnm(box[10:20], None)], max_pages=2)
+
+    assert (whole.products, whole.truncated, len(asked)) == (25, False, 3)
+    assert (cut.products, cut.truncated) == (20, True)
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_fails_fails_the_search_not_a_smaller_one() -> None:
+    box = _box_of(25)
+    refused = httpx.Response(400, json={}, request=_REQUEST)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await _search_pages([_tnm(box[:10], 25), refused])
+
+
+# ── A 200 that is not an answer (TA-7) ───────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_true_empty_answer_is_zero_products_and_is_logged_whole(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The GeoTIFF filter runs after the cap; truncation happens upstream of it,
-    so a full page whose products mostly lack a GeoTIFF is still truncated."""
-    items = [_product(f"s{i}", "1965-01-01") for i in range(3)]
-    items += [{"sourceId": f"n{i}", "publicationDate": "1965-01-01"} for i in range(7)]
+    """Complete with zero. What it means is the caller's to decide, and the
+    body is in the log for whoever has to settle the next one."""
     with caplog.at_level(logging.WARNING, logger="app.services.usgs_topo"):
-        await _search_returning(items, 10)
+        result, asked = await _search_pages([_tnm([], 0)])
 
-    assert "TNM query hit its row cap" in caplog.text
+    assert (result.items, result.products, result.truncated) == ([], 0, False)
+    assert len(asked) == 1
+    record = next(r for r in caplog.records if "no products" in r.getMessage())
+    assert record.total == 0  # type: ignore[attr-defined]  # logging extras
+    assert '"items":[]' in record.body.replace(" ", "")  # type: ignore[attr-defined]  # ditto
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _tnm([], 0, errors=["ScienceBase did not respond"]),
+        _tnm(_box_of(2), 2, errors=["partial result"]),
+        httpx.Response(200, json={"message": "Endpoint request timed out"}, request=_REQUEST),
+        httpx.Response(200, json={"total": 3, "items": None}, request=_REQUEST),
+        httpx.Response(200, json=["not", "an", "object"], request=_REQUEST),
+    ],
+    ids=["errors, no items", "errors beside items", "no item list", "null items", "not an object"],
+)
+async def test_an_answer_that_carries_an_error_or_no_items_is_a_failure(
+    answer: httpx.Response, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Delete-the-fix: ``data.get("items", [])`` again, and four of these are
+    "no maps here" and one is a whole answer with an error in it."""
+    with (
+        caplog.at_level(logging.ERROR, logger="app.services.usgs_topo"),
+        pytest.raises(usgs_topo.TopoSearchError),
+    ):
+        await _search_pages([answer])
+
+    record = next(r for r in caplog.records if "not a search result" in r.getMessage())
+    assert record.body == answer.text[:1000]  # type: ignore[attr-defined]  # logging extras
+
+
+@pytest.mark.asyncio
+async def test_a_total_with_no_products_sent_is_a_failure() -> None:
+    with pytest.raises(usgs_topo.TopoSearchError, match="holds 20 products and sent none"):
+        await _search_pages([_tnm([], 20)])
 
 
 # ── Asking again after a gateway timeout (SA-13, CA-12) ──────────────────────
-
-_REQUEST = httpx.Request("GET", usgs_topo.TNM_API_URL)
 
 
 def _answer(status: int, items: list[dict[str, Any]] | None = None) -> httpx.Response:

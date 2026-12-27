@@ -748,10 +748,16 @@ async def _run_topo(
     items: list[dict[str, object]],
     *,
     truncated: bool = False,
+    products: int | None = None,
 ) -> int:
+    """``products`` is what TNM sent before the GeoTIFF filter; the items, unless said."""
     from app.tasks.timeline import _fetch_usgs_topo
 
-    result = topo_service.TopoSearchResult(items=items, truncated=truncated)
+    result = topo_service.TopoSearchResult(
+        items=items,
+        truncated=truncated,
+        products=len(items) if products is None else products,
+    )
     with (
         patch("app.db.SessionLocal", factory),
         patch(
@@ -1021,17 +1027,31 @@ async def test_topo_product_with_a_null_source_id_is_not_stored_as_none(
     assert (row["outcome"], row["reason"]) == ("suppressed", "topo_no_source_id")
 
 
+def _topo_task(factory: sessionmaker[Session], request_id: uuid.UUID) -> tuple[str, str | None]:
+    with factory() as db:
+        row = db.execute(
+            text(
+                "SELECT status, error_message FROM timeline_request_tasks"
+                " WHERE timeline_request_id = :r AND source = 'usgs_topo'"
+            ).bindparams(bindparam("r", type_=Uuid())),
+            {"r": request_id},
+        ).one()
+    return str(row[0]), row[1]
+
+
 @pytest.mark.asyncio
-async def test_topo_empty_and_capped_searches_are_distinguished(
+async def test_topo_whole_cut_and_unusable_answers_are_three_records(
     committing_db: sessionmaker[Session],
 ) -> None:
     """Topo has no enumerable decade range, so the whole-search verdict is
-    recorded under the whole-source key. A capped response cannot claim a
-    decade was absent."""
+    recorded under the whole-source key. A cut answer cannot claim a decade
+    was absent, and "absent" is only for products that hold nothing to show.
+    """
     parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
-    await _run_topo(committing_db, parcel_id, request_id, [])
+    await _run_topo(committing_db, parcel_id, request_id, [], products=3)
     row = _ledger_rows(committing_db)[("usgs_topo", "*")]
     assert (row["outcome"], row["reason"]) == ("absent", "no_scenes")
+    assert _topo_task(committing_db, request_id)[0] == "complete"
 
     parcel_id2, request_id2, _ = _seed_request(committing_db, ("usgs_topo",))
     await _run_topo(
@@ -1041,9 +1061,90 @@ async def test_topo_empty_and_capped_searches_are_distinguished(
         [_topo_product("SRC-1955", "1955-01-01")],
         truncated=True,
     )
-    capped = _ledger_rows(committing_db)[("usgs_topo", "*")]
-    assert capped["outcome"] == "indeterminate"
-    assert "row cap" in capped["reason"]
+    cut = _ledger_rows(committing_db)[("usgs_topo", "*")]
+    assert cut["outcome"] == "indeterminate"
+    assert "is cut" in cut["reason"]
+    assert _topo_task(committing_db, request_id2)[0] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_topo_answer_for_a_parcel_with_cards_is_a_failed_search(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """TA-7. Delete-the-fix: the ``if held:`` failure in ``_search_and_persist_topo``.
+
+    2026-12-26: TNM answered 200 with no products for two boxes that held 20
+    and 49 an hour later. Both parcels held cards, and both were recorded as
+    having nothing, which nothing ever asks about again.
+    """
+    from app.services import ledger as ledger_service
+
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    _store_topo_card(committing_db, parcel_id, "OVER-1955", date(1955, 1, 1))
+
+    saved = await _run_topo(committing_db, parcel_id, request_id, [])
+
+    assert saved == 0
+    row = _ledger_rows(committing_db)[("usgs_topo", "*")]
+    assert (row["outcome"], row["reason"]) == ("failed", "other")
+    assert "holds 1 topo card" in row["detail"]
+    status, message = _topo_task(committing_db, request_id)
+    assert status == "failed"
+    assert message is not None and "no products" in message
+    # The card is still served, and the search is asked again.
+    assert _served_count(committing_db, parcel_id) == 1
+    with committing_db() as db:
+        (group,) = ledger_service.latest_outcomes(db, sources={"usgs_topo"})
+    assert ledger_service.is_retryable(group)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_topo_answer_for_a_parcel_with_no_cards_is_not_recorded_as_absent(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """TA-7. Delete-the-fix: the ``elif search.products == 0`` record.
+
+    Complete with zero, and still not "nothing there": the key is one the
+    backfill asks about again, once.
+    """
+    from app.services import ledger as ledger_service
+
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+
+    saved = await _run_topo(committing_db, parcel_id, request_id, [])
+
+    assert saved == 0
+    row = _ledger_rows(committing_db)[("usgs_topo", "*")]
+    assert row["outcome"] == "indeterminate"
+    assert "no products" in row["reason"]
+    assert _topo_task(committing_db, request_id) == ("complete", None)
+    with committing_db() as db:
+        (group,) = ledger_service.latest_outcomes(db, sources={"usgs_topo"})
+    assert ledger_service.retry_policy(group.outcome, group.reason) == ledger_service.RETRY_ONCE
+
+
+@pytest.mark.asyncio
+async def test_a_topo_answer_that_carries_an_error_is_a_failed_search(
+    committing_db: sessionmaker[Session],
+) -> None:
+    """TA-7: the client raises on a 200 that is not an answer, and the task
+    records it as it records a body that is not JSON. Never as empty."""
+    from app.tasks.timeline import _fetch_usgs_topo
+
+    parcel_id, request_id, _ = _seed_request(committing_db, ("usgs_topo",))
+    with (
+        patch("app.db.SessionLocal", committing_db),
+        patch(
+            "app.tasks.timeline.topo_service.search_usgs_topo_products",
+            new_callable=AsyncMock,
+            side_effect=topo_service.TopoSearchError("TNM answered 200 with errors ['boom']"),
+        ),
+    ):
+        await _fetch_usgs_topo(_BBOX, parcel_id, request_id, 39.5, -104.5)
+
+    row = _ledger_rows(committing_db)[("usgs_topo", "*")]
+    assert (row["outcome"], row["reason"]) == ("failed", "other")
+    assert _topo_task(committing_db, request_id)[0] == "failed"
 
 
 @pytest.mark.asyncio

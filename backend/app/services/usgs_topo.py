@@ -115,73 +115,168 @@ async def close_client() -> None:
         await client.aclose()
 
 
+# One search reads at most _PAGE_SIZE * _MAX_PAGES products: 500. The widest
+# box read is 131 (Hudson Yards, 2026-12-27); production's three parcels at
+# the old cap of 100 are the reason this pages at all (TA-1). The first page
+# is the request this client has always made, so a parcel under 100 products
+# costs what it did.
+_PAGE_SIZE = 100
+_MAX_PAGES = 5
+
+# How much of a body that is not an answer goes to the log. The faulty empty
+# 200s of 2026-12-26 were not kept, so their shape is still unknown (TA-7).
+_LOGGED_BODY_CHARS = 1000
+
+
+class TopoSearchError(ValueError):
+    """TNM answered 200 with a body that is not a search result.
+
+    A ``ValueError`` so it travels the road a non-JSON body already does:
+    the search failed, and a failed search is never "no maps here".
+    """
+
+
 @dataclass(frozen=True)
 class TopoSearchResult:
-    """A TNM search, plus whether its response was capped.
+    """A TNM search, plus whether it is known to be missing products.
 
-    ``truncated`` is the caller's only way to see the cap: the warning below
-    is a log line, and the returned list is already filtered to
-    GeoTIFF-carrying products, so its length says nothing about the raw
-    response. The ledger needs it — a decade absent from a capped response is
-    indeterminate, not absent.
+    ``truncated`` is the caller's only way to see a cut answer: the returned
+    list is already filtered to GeoTIFF-carrying products, so its length
+    says nothing about the raw response. The ledger needs it — a decade
+    absent from a cut answer is indeterminate, not absent.
+
+    ``products`` counts what TNM sent before that filter. Zero is an answer
+    with nothing in it, which is not the same as one with no usable sheet,
+    and the caller treats the two differently (TA-7).
     """
 
     items: list[dict[str, object]]
     truncated: bool
+    products: int
 
 
 async def search_usgs_topo(
     bbox: tuple[float, float, float, float],
-    max_items: int = 100,
+    page_size: int = _PAGE_SIZE,
 ) -> list[dict[str, object]]:
     """Search TNM API for historical topo maps intersecting the bounding box.
 
     Returns raw product dicts from the TNM API, filtered to those with
     available GeoTIFF downloads.
     """
-    return (await search_usgs_topo_products(bbox, max_items)).items
+    return (await search_usgs_topo_products(bbox, page_size)).items
+
+
+def _read_answer(resp: httpx.Response, bbox: str) -> tuple[list[dict[str, object]], int | None]:
+    """One page's products and TNM's count of all of them, or a failure.
+
+    A real answer, read 2026-12-27, is ``total``, ``items``, ``errors: []``
+    and ``messages``. An answer that carries an error, or is some other
+    shape, is a failure (TA-7): this used to read ``data.get("items", [])``
+    and nothing else, so any 200 without products was "nothing there".
+    """
+    resp.raise_for_status()
+    data = resp.json()
+    errors = data.get("errors") if isinstance(data, dict) else None
+    items = data.get("items") if isinstance(data, dict) else None
+    if errors or not isinstance(items, list):
+        logger.error(
+            "TNM answered 200 with a body that is not a search result",
+            extra={"bbox": bbox, "errors": errors, "body": resp.text[:_LOGGED_BODY_CHARS]},
+        )
+        what = f"errors {errors!r}" if errors else "no item list"
+        raise TopoSearchError(f"TNM answered 200 with {what}")
+
+    total = data.get("total")
+    total = total if isinstance(total, int) and not isinstance(total, bool) else None
+    if not items:
+        # Logged whole, every time: an empty answer is either the truth or
+        # the fault of 2026-12-26, and only its body can say which.
+        logger.warning(
+            "TNM answered with no products",
+            extra={
+                "bbox": bbox,
+                "total": total,
+                "messages": data.get("messages"),
+                "filtered_out": data.get("filteredOut"),
+                "body": resp.text[:_LOGGED_BODY_CHARS],
+            },
+        )
+    return items, total
 
 
 async def search_usgs_topo_products(
     bbox: tuple[float, float, float, float],
-    max_items: int = 100,
+    page_size: int = _PAGE_SIZE,
+    max_pages: int = _MAX_PAGES,
 ) -> TopoSearchResult:
-    """``search_usgs_topo`` plus the truncation flag."""
+    """Every product TNM holds for the box, read a page at a time (TA-1).
+
+    What paging rests on, read from TNM on 2026-12-27 with one box of 131
+    products: ``total`` is the box's count on every page, whatever ``max``
+    and ``offset`` are; ``offset=100`` returned products 101 to 131, none of
+    them on the first page; and the two pages in order were the one answer
+    ``max=1000`` gave. The order is ``sort=title&order=asc``, which TNM
+    passes to ScienceBase and shows in ``sciencebaseQuery``.
+
+    Titles repeat, so the order is not total and is not trusted: the pages
+    are checked against ``total``. ``truncated`` is true unless as many
+    products were read as TNM says the box holds, not counting one a later
+    page sent again. That covers a box past the page bound, and pages that
+    shifted between requests, which show as one product read twice and
+    another never. A cut answer keeps the guard it had: the caller removes
+    nothing on its evidence.
+    """
+    box = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
     params: dict[str, str | int] = {
         "datasets": "Historical Topographic Maps",
-        "bbox": f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}",
-        "max": max_items,
+        "bbox": box,
+        "max": page_size,
         "outputFormat": "JSON",
     }
 
-    resp = await _get_with_retry(_get_tnm_client(), params)
-    resp.raise_for_status()
-    data = resp.json()
+    products: list[dict[str, object]] = []
+    seen: set[str] = set()
+    read = 0
+    total: int | None = None
+    last_page_full = False
+    for page in range(max_pages):
+        if page:
+            params = {**params, "offset": read}
+        resp = await _get_with_retry(_get_tnm_client(), params)
+        items, total = _read_answer(resp, box)
+        if total and not items and not read:
+            raise TopoSearchError(f"TNM says the box holds {total} products and sent none")
+        read += len(items)
+        products += [item for item in items if extract_source_id(item) not in seen]
+        seen |= {extract_source_id(item) for item in items} - {""}
+        last_page_full = len(items) >= page_size
+        if not items or (read >= total if total is not None else not last_page_full):
+            break
 
-    items: list[dict[str, object]] = data.get("items", [])
-    truncated = len(items) >= max_items
-    # Same instrument the county clients carry (arcgis/ckan/socrata): a
-    # response holding exactly its cap is indistinguishable from a complete
-    # answer, and TNM's ordering is unspecified, so a truncated pool could
-    # silently drop whole decades. Pagination is deliberately not built —
-    # see the L6 accept and counties item 13 in the second audit's STATUS.md.
+    # An answer with no ``total`` falls back to what this client always did:
+    # a last page that came back full may not be the last.
+    truncated = len(products) < total if total is not None else last_page_full
     if truncated:
         logger.warning(
-            "TNM query hit its row cap — results are truncated",
+            "TNM answer is cut — fewer products read than the box holds",
             extra={
                 "resource": "Historical Topographic Maps",
-                "cap": max_items,
-                "bbox": params["bbox"],
+                "read": len(products),
+                "total": total,
+                "pages": page + 1,
+                "bbox": box,
             },
         )
 
     return TopoSearchResult(
         items=[
             item
-            for item in items
+            for item in products
             if isinstance((urls := item.get("urls")), dict) and urls.get("GeoTIFF")
         ],
         truncated=truncated,
+        products=len(products),
     )
 
 
