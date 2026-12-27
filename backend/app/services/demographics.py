@@ -295,19 +295,24 @@ def compute_subtitles(snapshots: list[CensusSnapshotRow]) -> list[str]:
 
     subtitles: list[str] = []
 
-    # Population trend
-    pop_points = [(s.year, s.total_population) for s in span if s.total_population]
-    if len(pop_points) >= 2:
-        first_year, first_pop = pop_points[0]
-        last_year, last_pop = pop_points[-1]
-        if first_pop > 0:
-            pct = round(((last_pop - first_pop) / first_pop) * 100)
-            subtitles.append(
-                f"Population {_trend_phrase(pct, 'grew', 'declined')} since {first_year} "
-                f"({first_pop:,} → {last_pop:,}){scope}"
-            )
+    # Population trend. A count of 0 is an answer, not a missing one (UR-S7):
+    # a tract that emptied ends at 0, and the trend says so. Only the year a
+    # percentage is measured from has to be above 0, so that is the first
+    # year that is.
+    pop_points = [(s.year, s.total_population) for s in span if s.total_population is not None]
+    base = next(((year, pop) for year, pop in pop_points if pop > 0), None)
+    if base is not None and pop_points[-1][0] > base[0]:
+        first_year, first_pop = base
+        last_pop = pop_points[-1][1]
+        pct = round(((last_pop - first_pop) / first_pop) * 100)
+        subtitles.append(
+            f"Population {_trend_phrase(pct, 'grew', 'declined')} since {first_year} "
+            f"({first_pop:,} → {last_pop:,}){scope}"
+        )
 
-    # Home value trend (ACS only)
+    # Home value trend (ACS only). Truthiness is kept here and on the two
+    # latest-value lines below: a median of 0 dollars, age 0 or year 0 is the
+    # Census saying it has no median, not a value (UR-S7's grep).
     value_points = [
         (s.year, s.median_home_value) for s in span if s.median_home_value and s.dataset == "acs5"
     ]
@@ -321,11 +326,14 @@ def compute_subtitles(snapshots: list[CensusSnapshotRow]) -> list[str]:
                 f"(${first_val:,} → ${last_val:,}, nominal){scope}"
             )
 
-    # Ownership shift
+    # Ownership shift. No owner-occupied home is 0%, a real share (UR-S7):
+    # testing the count's truthiness dropped the year, and a tract that went
+    # from 30% to 0% reported the shift to its last year above 0. Only the
+    # occupied count has to be above 0, because it is the divisor.
     owner_points = [
         (s.year, s.owner_occupied_units, s.occupied_housing_units)
         for s in span
-        if s.owner_occupied_units and s.occupied_housing_units and s.occupied_housing_units > 0
+        if s.owner_occupied_units is not None and s.occupied_housing_units
     ]
     if len(owner_points) >= 2:
         _, first_own, first_occ = owner_points[0]

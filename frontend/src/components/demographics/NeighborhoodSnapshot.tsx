@@ -11,8 +11,10 @@ export function NeighborhoodSnapshot({ snapshots }: NeighborhoodSnapshotProps) {
 
   if (!latest) return null;
 
+  // No owner-occupied home is 0%, not a missing share (UR-S7). Only the
+  // occupied count, the divisor, has to be above 0.
   const ownerPct =
-    latest.owner_occupied_units && latest.occupied_housing_units
+    latest.owner_occupied_units != null && latest.occupied_housing_units
       ? Math.round(
           (latest.owner_occupied_units / latest.occupied_housing_units) * 100,
         )

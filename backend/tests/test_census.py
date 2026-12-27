@@ -1242,6 +1242,60 @@ class TestComputeSubtitles:
         assert "6,399 → 14,568" in pop_subtitle
         assert "boundaries" not in pop_subtitle
 
+    # STATUS.md UR-S7. A count of 0 is an answer. Both trends tested the
+    # count's truthiness, which dropped the year as if it were missing.
+
+    @staticmethod
+    def _housing(year: int, owner: int | None, occupied: int | None) -> CensusSnapshotRow:
+        return CensusSnapshotRow(
+            id=uuid.uuid4(),
+            parcel_id=uuid.uuid4(),
+            tract_fips="36061009900",
+            dataset="acs5",
+            year=year,
+            occupied_housing_units=occupied,
+            owner_occupied_units=owner,
+        )
+
+    def test_a_real_zero_owner_share_is_shown_as_zero(self) -> None:
+        snapshots = [self._housing(2012, 150, 500), self._housing(2021, 0, 487)]
+        assert compute_subtitles(snapshots) == ["Owner-occupied shifted from 30% to 0%"]
+
+    def test_a_missing_owner_count_is_not_a_zero_share(self) -> None:
+        snapshots = [self._housing(2012, 150, 500), self._housing(2021, None, 487)]
+        assert compute_subtitles(snapshots) == []
+
+    def test_no_occupied_home_gives_no_owner_share(self) -> None:
+        snapshots = [self._housing(2012, 150, 500), self._housing(2021, 0, 0)]
+        assert compute_subtitles(snapshots) == []
+
+    @staticmethod
+    def _population(year: int, pop: int | None) -> CensusSnapshotRow:
+        return CensusSnapshotRow(
+            id=uuid.uuid4(),
+            parcel_id=uuid.uuid4(),
+            tract_fips="36061009900",
+            dataset="acs5",
+            year=year,
+            total_population=pop,
+        )
+
+    def test_a_population_that_fell_to_zero_ends_at_zero(self) -> None:
+        snapshots = [self._population(y, p) for y, p in [(2012, 1200), (2018, 900), (2023, 0)]]
+        assert compute_subtitles(snapshots) == ["Population declined 100% since 2012 (1,200 → 0)"]
+
+    def test_a_missing_population_is_not_a_zero(self) -> None:
+        snapshots = [self._population(y, p) for y, p in [(2012, 1200), (2018, 900), (2023, None)]]
+        assert compute_subtitles(snapshots) == ["Population declined 25% since 2012 (1,200 → 900)"]
+
+    def test_a_population_trend_is_measured_from_the_first_year_above_zero(self) -> None:
+        snapshots = [self._population(y, p) for y, p in [(2012, 0), (2018, 400), (2023, 1000)]]
+        assert compute_subtitles(snapshots) == ["Population grew 150% since 2018 (400 → 1,000)"]
+
+    def test_a_population_that_was_only_ever_zero_has_no_trend(self) -> None:
+        snapshots = [self._population(y, p) for y, p in [(2012, 0), (2023, 0)]]
+        assert compute_subtitles(snapshots) == []
+
 
 # ── Demographics endpoint ─────────────────────────────────────────────────────
 
