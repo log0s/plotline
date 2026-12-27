@@ -29,6 +29,8 @@ comes before that section is as first committed, except the notes marked
    straight to the "Try again" control. Details under "Deviations", 1.
 4. The page was not opened in a real browser. No browser is installed in this
    environment. What was run is jsdom, the type checker and the build.
+   *Later (2026-12-26): the owner's reviewer drove Chrome against the local
+   stack. See "Real-browser pass".*
 
 ## The commits
 
@@ -575,6 +577,8 @@ The owner drives a real browser against the local stack. This report's
 fourth point in "The short version" stands until then: no browser has seen
 the page.
 
+*Later (2026-12-26): done. See "Real-browser pass".*
+
 ### 5. The checks at the new head
 
 Run at `4908dcf`, after the three commits above (`df9af2e`, `2ad8f7e`,
@@ -599,7 +603,7 @@ is in the repository.
 The owner's reviewer read the branch at `77b871e` and drove Chrome against
 the local stack. One defect was found, and fixed on this branch.
 
-### 1. ES-8: a list refresh rebuilt the map layer
+### 1. ES-8: a list refresh rebuilt the map layer (`549d47b`)
 
 - **Found in the browser:** on a local parcel during a first run, with one
   NAIP row selected and nothing touched, the map made 0 tile requests for
@@ -636,4 +640,74 @@ the local stack. One defect was found, and fixed on this branch.
 | The key is the whole row | the signed-again page test, and the unit test "is the same for a row whose URLs were signed again" |
 | The key leaves the scene out | TM-1's "draws the selected row's new scene…" and "draws both compared rows' new scenes", "adds one when the selected row's scene changes", and the unit test "changes with the row, the scene, the mosaic and the bounds" |
 | The key leaves the mosaic count out, or the bounds | that unit test |
+
+### 2. The dev server sends the trigger twice. Not a defect
+
+On the dev server a parcel reopened from cache sends `POST …/timeline`
+twice. The parcel is cached, so the trigger effect fires at mount.
+`StrictMode` then runs the effects a second time: the reset effect clears
+the guard and the trigger fires again. A production build runs effects once,
+and the API answers both calls with the same run. The page tests mount
+without `StrictMode`, so NV-29's "asks for the run once" does not see it.
+Recorded on NV-29's row. The owner's reviewer counts the POSTs on production
+after the deploy.
+
+### 3. Owner's calls
+
+ES-2, ES-3, ES-4 and ES-6 are accepted as low. The rest of the diff is
+accepted as built.
+
+### 4. The checks at the new head
+
+Run at `549d47b`. They replace the earlier tables.
+
+| Check | Result |
+|---|---|
+| `npm test` (vitest) | 15 files, 115 passed, 1 expected fail |
+| `npm run typecheck` | clean |
+| `npm run lint` | clean |
+| `prettier --check src` | clean |
+| `npm run build` | built |
+| `pytest`, whole suite, throwaway container | 1169 passed, 1 skipped |
+| `ruff check`, `ruff format --check`, `mypy app/` | clean |
+
+## Real-browser pass
+
+Chrome against the local stack at `77b871e`, 2026-12-26, by the owner's
+reviewer. This section is the reviewer's account, recorded as given.
+
+**Passed**
+
+- The page mounts and draws the selected scene on four parcels, with no
+  console errors.
+- Every tile request carries `scene`.
+- A thumbnail click moves the selection, `?snap=` and the map, with no other
+  API call.
+- Arrow keys move the caret in the search box, and the selection outside it.
+- `?snap=` is honored on a full load, with one trigger POST.
+- Compare on one parcel does not carry to the next.
+- On a live run no records were asked for until the status read complete.
+  Then both were, and polling stopped.
+- A thumbnail click mid-run kept the run id.
+- A real reload keeps the run id in history state.
+- Malformed and unknown ids read "Parcel not found", with no retry.
+- At 386 px the income chart draws both axes.
+- `refresh_request_id` arrives through CORS.
+
+**Not seen in a browser**
+
+- A failed run plus reload (NV-28)
+- A refused trigger
+- The list's 503
+- The withheld notice
+- A run above in flight
+- A replaced scene
+- A partial property task
+
+These rest on the jsdom tests alone.
+
+**Found**
+
+- ES-8, above. Its fix came after the pass, so a browser has not seen the
+  fix either.
 
