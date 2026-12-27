@@ -9,6 +9,9 @@ Production was not written to. One production read was made: a `GET
 /api/v1/health` with an `Origin` header, to see the API's CORS headers
 (finding ES-1).
 
+*Later (2026-12-27): **merged and deployed as `6a0e9b4`.** See "Merged and
+deployed" at the end.*
+
 *Later (2026-12-26): the owner answered this report the same day. The calls,
 and what was built on them, are in "After the owner's calls" at the end. What
 comes before that section is as first committed, except the notes marked
@@ -523,6 +526,7 @@ fail anything.
 
 Added after the report was first committed. Same branch, same state: not
 merged, not pushed, not deployed.
+*Later (2026-12-27): merged and deployed as `6a0e9b4`.*
 
 ### 1. ES-1: the API exposes `Retry-After` (`df9af2e`)
 
@@ -631,6 +635,8 @@ the local stack. One defect was found, and fixed on this branch.
 - **TM-1 still holds:** a new `scene_key` is a new key, and the layer is
   rebuilt.
 - **Not seen in a browser.** The tests run in jsdom against a stub map.
+  *Later (2026-12-27): seen in a local browser at `6a0e9b4`. See "Merged and
+  deployed", 4.*
 
 | Fix removed | Fails |
 |---|---|
@@ -651,6 +657,9 @@ and the API answers both calls with the same run. The page tests mount
 without `StrictMode`, so NV-29's "asks for the run once" does not see it.
 Recorded on NV-29's row. The owner's reviewer counts the POSTs on production
 after the deploy.
+
+*Later (2026-12-27): counted. Production sends one. See "Merged and
+deployed", 3.*
 
 ### 3. Owner's calls
 
@@ -709,5 +718,65 @@ These rest on the jsdom tests alone.
 **Found**
 
 - ES-8, above. Its fix came after the pass, so a browser has not seen the
-  fix either.
+  fix either. *Later (2026-12-27): it has, locally. See "Merged and
+  deployed", 4.*
 
+## Merged and deployed (2026-12-27)
+
+Items 2 to 4 are the owner's and the reviewer's accounts, recorded as given.
+The worker's SHA in item 1 was read by this session.
+
+### 1. The deploy
+
+- Main is `6a0e9b4`, a fast-forward of the branch. Every hash in this report
+  holds.
+- Deploy #178 (run 52037643980) was green in 2m 58s. `test`,
+  `test-frontend`, `deploy-api` and `deploy-worker` passed. `deploy-titiler`
+  was skipped.
+- The API's `/api/v1/health` reads `6a0e9b4`, built 2026-12-27T01:25:57Z.
+- Both worker machines read `GH_SHA=6a0e9b4` by `fly image show -a
+  plotline-worker` at 01:32Z, on one image digest.
+
+### 2. ES-1 on production
+
+An `OPTIONS` to `/api/v1/health` on the API's own origin answered 405 with
+`access-control-expose-headers: Retry-After`, 2026-12-27 01:28Z.
+
+### 3. Production pass
+
+The owner's reviewer, Chrome on plotline.land, 2026-12-27 01:28Z to 01:30Z,
+on the Stapleton featured parcel.
+
+- The new build is live.
+- The page mounts and draws NAIP 2023-09-25, with no console errors.
+- The trigger answered 202 once, with `refresh_request_id` null.
+- The list had 68 rows, `withheld` 0, and 68 scene keys.
+- Every tile carried `scene`, and none was asked for twice.
+- The same parcel reopened from cache in one session sent one trigger POST
+  and selected a snapshot. That closes the `StrictMode` note beside NV-29:
+  production sends one.
+
+### 4. ES-8's fix in a real browser
+
+Local stack at `6a0e9b4`, 2026-12-26. On a first run of a new local parcel,
+rows landed ahead of the selected one twice: index 12 to 20, then 20 to 59,
+the list growing to 68. 125 tile requests, 125 unique, and none after the
+first load ended.
+
+### 5. Not seen in any browser
+
+Local or production. Each of these is deployed and rests on its jsdom tests
+alone.
+
+| State | Finding |
+|---|---|
+| A failed run plus a reload | NV-28 |
+| A refused trigger | NV-31; ES-1's wait as the page reads it |
+| The list's 503 | NV-31 |
+| The withheld notice | NV-10 |
+| A run above in flight | RT-1, the page's half |
+| A replaced scene | TM-1, TM-4; ES-8's "still redraws" |
+| A partial property task | NV-33 |
+
+Also not looked at in either browser pass: SP-1 (the Explore search box's
+two fixes), RT-5 (the boundary line) and UR-S4 (arrow keys in compare mode).

@@ -31,6 +31,8 @@ the fix changes.*
 `963d7ac`, on branch `batch-8-explore-states`: not merged, not pushed, not
 deployed (STATUS.md TM-1, TM-2, TM-4).*
 
+*Later (2026-12-27): batch 8 is merged and deployed as `6a0e9b4`.*
+
 *What follows is as first committed, except the notes marked "Later".*
 
 ## The short version

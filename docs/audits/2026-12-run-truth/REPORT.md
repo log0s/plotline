@@ -15,6 +15,8 @@ one parcel at a time, not as the single command written below. Record:
 on branch `batch-8-explore-states`: not merged, not pushed, not deployed
 (STATUS.md RT-1, RT-5; `../2026-12-explore-states/REPORT.md`).*
 
+*Later (2026-12-27): batch 8 is merged and deployed as `6a0e9b4`.*
+
 Items: NV-08, NV-09, NV-10, NV-11, NV-12, NV-14's filter, TM-7, L12-sub,
 NV-22, FV-6, NORM-40.
 

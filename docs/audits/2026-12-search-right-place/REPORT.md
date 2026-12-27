@@ -220,6 +220,8 @@ batch 8. SP-2 and SP-3 are the "stored addresses" batch.*
 *Later (2026-12-26, batch 8): SP-1 is fixed in `b71df79`, on branch `batch-8-explore-states`: not merged, not pushed, not deployed
 (STATUS.md SP-1).*
 
+*Later (2026-12-27): batch 8 is merged and deployed as `6a0e9b4`.*
+
 ## Per item
 
 "Fix removed" means the named change was reverted in place, the tests were
