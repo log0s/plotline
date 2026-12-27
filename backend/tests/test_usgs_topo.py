@@ -407,3 +407,113 @@ async def test_no_attempt_starts_once_the_time_budget_is_spent(no_waiting: Async
         await _search_through([_answer(504)] * 5)
 
     assert no_waiting.await_count == 1
+
+
+# ── Asking again after TNM's faulty 200 (STATUS.md TA-7) ─────────────────────
+#
+# Three states: the fault clears and the answer is whole; it never clears and
+# the search fails; a true empty answer is an answer and is asked once.
+
+# The body the worker logged at 2026-12-27T06:23:22Z, whole.
+_FAULTY_BODY = {
+    "error": "Expecting value: line 1 column 1 (char 0)",
+    "showToast": True,
+    "toastMessage": "Expecting value: line 1 column 1 (char 0)",
+    "toastType": "warning",
+}
+
+
+def _faulty() -> httpx.Response:
+    return httpx.Response(200, json=_FAULTY_BODY, request=_REQUEST)
+
+
+@pytest.mark.asyncio
+async def test_a_faulty_200_is_asked_again_and_the_answer_is_whole(no_waiting: AsyncMock) -> None:
+    """Delete-the-fix: drop ``_is_faulty_answer`` from ``_get_with_retry`` and
+    the first body fails the search, as it failed production's on 2026-12-27."""
+    sheet = _sheet("over", "1955-01-01", _OVER)
+
+    result, client = await _search_through([_faulty(), _faulty(), _tnm([sheet], 1)])
+
+    assert [i["sourceId"] for i in result.items] == ["over"]
+    assert result.truncated is False
+    assert client.get.await_count == 3
+    assert no_waiting.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_faulty_200_that_never_clears_fails_and_is_logged(
+    no_waiting: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Four attempts, as for a 504, then the failure. Never "no maps here"."""
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=[_faulty() for _ in range(6)])
+    with (
+        patch.object(usgs_topo, "_get_tnm_client", return_value=client),
+        caplog.at_level(logging.ERROR, logger="app.services.usgs_topo"),
+        pytest.raises(usgs_topo.TopoSearchError, match="no item list"),
+    ):
+        await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40))
+
+    assert client.get.await_count == 4
+    record = next(r for r in caplog.records if "not a search result" in r.getMessage())
+    assert "Expecting value" in record.body  # type: ignore[attr-defined]  # logging extras
+
+
+@pytest.mark.asyncio
+async def test_a_faulty_200_is_asked_again_inside_the_same_budget(no_waiting: AsyncMock) -> None:
+    """Each attempt here takes 60 s, so the second is the last, as for a 504."""
+    clock = iter(range(0, 6000, 60))
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=[_faulty() for _ in range(6)])
+    with (
+        patch.object(usgs_topo.time, "monotonic", side_effect=lambda: next(clock)),
+        patch.object(usgs_topo, "_get_tnm_client", return_value=client),
+        pytest.raises(usgs_topo.TopoSearchError),
+    ):
+        await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40))
+
+    assert client.get.await_count == 2
+    assert no_waiting.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_timeout_and_a_faulty_200_share_the_attempts(no_waiting: AsyncMock) -> None:
+    with pytest.raises(usgs_topo.TopoSearchError):
+        await _search_through([_answer(504), _faulty(), _answer(504), _faulty(), _tnm([], 0)])
+
+    assert no_waiting.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "fails"),
+    [
+        (_tnm([], 0), False),
+        (
+            httpx.Response(200, json={"message": "Endpoint request timed out"}, request=_REQUEST),
+            True,
+        ),
+        (
+            httpx.Response(200, json={"error": "x", "total": 0, "items": []}, request=_REQUEST),
+            False,
+        ),
+    ],
+    ids=["a true empty answer", "a body with no error key", "an error beside an item list"],
+)
+async def test_only_the_faulty_shape_is_asked_again(
+    no_waiting: AsyncMock, answer: httpx.Response, fails: bool
+) -> None:
+    """A 200 that is an answer, or some other shape, is read as it stands: once."""
+    client = MagicMock()
+    client.get = AsyncMock(side_effect=[answer, _tnm(_box_of(3), 3)])
+    with patch.object(usgs_topo, "_get_tnm_client", return_value=client):
+        if fails:
+            with pytest.raises(usgs_topo.TopoSearchError):
+                await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40))
+        else:
+            result = await usgs_topo.search_usgs_topo_products((-105, 39, -104, 40))
+            assert result.products == 0
+
+    assert client.get.await_count == 1
+    no_waiting.assert_not_awaited()

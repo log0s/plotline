@@ -54,6 +54,28 @@ _RETRY_ATTEMPTS = 4
 _RETRY_BUDGET_S = 95.0
 
 
+def _is_faulty_answer(resp: httpx.Response) -> bool:
+    """TNM's 200 that passes on a failure of its own upstream (TA-7).
+
+    Read from the worker's log on 2026-12-27, when one failed a topo task:
+    ``{"error": "Expecting value: line 1 column 1 (char 0)", "showToast":
+    true, ...}``, with no ``total``, ``items`` or ``errors``. It came beside
+    504s from the same gateway and cleared in minutes, so it is asked again
+    as a 504 is. Only this shape: any other 200 is read as it stands.
+    """
+    if resp.status_code != 200:
+        return False
+    try:
+        data = resp.json()
+    except ValueError:
+        return False
+    return (
+        isinstance(data, dict)
+        and "error" in data
+        and not any(key in data for key in ("total", "items", "errors"))
+    )
+
+
 def _out_of_attempts(attempt: int, started: float) -> bool:
     return attempt >= _RETRY_ATTEMPTS or time.monotonic() - started >= _RETRY_BUDGET_S
 
@@ -63,9 +85,13 @@ async def _get_with_retry(
 ) -> httpx.Response:
     """GET the TNM products endpoint, asking again after a transient failure.
 
-    Returns the last response when the attempts run out, whatever its status,
-    and re-raises the last transport error: the caller's ``raise_for_status``
-    then fails the search. A search that could not be made is never an empty
+    A transient failure is a gateway status, a transport error, or the
+    faulty 200 of ``_is_faulty_answer``. All three share the attempts and
+    the time budget.
+
+    Returns the last response when the attempts run out, whatever it is, and
+    re-raises the last transport error: the caller's ``_read_answer`` then
+    fails the search. A search that could not be made is never an empty
     result.
     """
     started = time.monotonic()
@@ -79,9 +105,11 @@ async def _get_with_retry(
                 raise
             failure = type(exc).__name__
         else:
-            if resp.status_code not in _RETRYABLE_STATUSES or _out_of_attempts(attempt, started):
+            faulty = _is_faulty_answer(resp)
+            transient = faulty or resp.status_code in _RETRYABLE_STATUSES
+            if not transient or _out_of_attempts(attempt, started):
                 return resp
-            failure = str(resp.status_code)
+            failure = "faulty 200" if faulty else str(resp.status_code)
         logger.warning(
             "TNM query failed; asking again",
             extra={"failure": failure, "attempt": attempt, "bbox": params.get("bbox")},
@@ -124,7 +152,8 @@ _PAGE_SIZE = 100
 _MAX_PAGES = 5
 
 # How much of a body that is not an answer goes to the log. The faulty empty
-# 200s of 2026-12-26 were not kept, so their shape is still unknown (TA-7).
+# 200s of 2026-12-26 were not kept; this is how the one of 2026-12-27 was
+# (TA-7, ``_is_faulty_answer``).
 _LOGGED_BODY_CHARS = 1000
 
 
