@@ -1857,30 +1857,12 @@ def test_a_backfill_replaces_a_stranded_scoped_request(
 
 
 def test_a_page_visit_takeover_fails_the_task_rows_too(db: Session) -> None:
-    """The full-scope takeover left the task rows in flight under a failed
-    request, for the janitor to find.
-
-    Since RT-3 a run that died after reaching a worker is a failed full run
-    like any other: the visit that takes it over is answered with it until
-    its cooldown is over, and then replaces it.
-    """
+    """The full-scope takeover already replaced the request. It left the
+    task rows in flight under a failed request, for the janitor to find."""
     from app.services.imagery import get_or_create_timeline_request
 
     stranded_id, parcel_id = _stranded_setup(
         db, request_status="processing", task_status="processing", age_minutes=60
-    )
-
-    request, created = get_or_create_timeline_request(db, parcel_id)
-
-    assert (request.id, created) == (stranded_id, False)
-    assert _reload(db, stranded_id) == ("failed", "failed")
-
-
-def test_a_takeover_past_the_cooldown_replaces_the_run(db: Session) -> None:
-    from app.services.imagery import get_or_create_timeline_request
-
-    stranded_id, parcel_id = _stranded_setup(
-        db, request_status="processing", task_status="processing", age_minutes=7 * 60
     )
 
     request, created = get_or_create_timeline_request(db, parcel_id)
@@ -3215,13 +3197,19 @@ def _full_run(
     hours_ago: float,
     *,
     reached_a_worker: bool = True,
+    error_message: str | None = None,
 ) -> uuid.UUID:
     """A full run created ``hours_ago``, with a task row if a worker took it."""
     from app.models.parcels import TimelineRequest, TimelineRequestTask
 
     stamp = datetime.now(UTC) - timedelta(hours=hours_ago)
     run = TimelineRequest(
-        id=uuid.uuid4(), parcel_id=parcel_id, status=status, created_at=stamp, updated_at=stamp
+        id=uuid.uuid4(),
+        parcel_id=parcel_id,
+        status=status,
+        error_message=error_message,
+        created_at=stamp,
+        updated_at=stamp,
     )
     db.add(run)
     if reached_a_worker:
@@ -3230,7 +3218,7 @@ def _full_run(
                 id=uuid.uuid4(),
                 timeline_request_id=run.id,
                 source="landsat",
-                status="failed" if status == "failed" else "complete",
+                status=status if status in ("failed", "processing") else "complete",
                 items_found=0,
             )
         )
@@ -3484,3 +3472,177 @@ def test_the_held_list_names_stopped_and_cooling_parcels_and_no_others(db: Sessi
     held = {retry.latest.parcel_id: retry.exhausted for retry in held_failed_runs(db)}
 
     assert held == {stopped: True, cooling: False}
+
+
+# ── A stranded run counts and waits out nothing (owner call, 2026-12-26) ─────
+#
+# A run a visit's takeover or the janitor failed for its dead worker is our
+# failure, not an upstream's: the next visit starts a run at once, as DS-1
+# built, unless it is the third failure in a row. A run its sources failed
+# still waits out the cooldown. The newest failure decides which.
+#
+# Delete-the-fix for all of these: the ``_was_stranded`` branch in
+# ``failed_run_retry``. Without it a stranded run waits six hours.
+
+_SOURCES_FAILED = "All sources failed"
+
+
+def _failed_runs_of_kinds(db: Session, *runs: tuple[str, float]) -> tuple[uuid.UUID, uuid.UUID]:
+    """A parcel whose failed full runs are of the given kinds, oldest first.
+
+    Returns (parcel id, newest run id).
+    """
+    from app.services import imagery
+
+    messages = {
+        "takeover": imagery._TAKEOVER_ERROR,
+        "janitor": imagery._STRANDED_ERROR,
+        "sources": _SOURCES_FAILED,
+        "timed out": "Task timed out",
+    }
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Dead Worker Rd")
+    run_ids = [
+        _full_run(db, parcel_id, "failed", hours, error_message=messages[kind])
+        for kind, hours in runs
+    ]
+    return parcel_id, run_ids[-1]
+
+
+def test_a_run_the_janitor_failed_is_replaced_by_the_next_visit(db: Session) -> None:
+    """The janitor's own write, then a visit. The takeover's own write is
+    ``test_a_page_visit_takeover_fails_the_task_rows_too``."""
+    from app.services.imagery import (
+        failed_run_retry,
+        get_or_create_timeline_request,
+        sweep_stranded_work,
+    )
+
+    stranded_id, parcel_id = _stranded_setup(
+        db, request_status="processing", task_status="processing", age_minutes=90
+    )
+    assert sweep_stranded_work(db) == (1, 0)
+
+    retry = failed_run_retry(db, parcel_id)
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert retry is not None
+    assert (retry.latest.id, retry.failures, retry.exhausted) == (stranded_id, 1, False)
+    assert created is True
+    assert request.id != stranded_id
+    assert request.status == "queued"
+
+
+@pytest.mark.parametrize("kind", ["takeover", "janitor"])
+def test_a_stranded_run_a_minute_old_waits_out_no_cooldown(db: Session, kind: str) -> None:
+    from app.services.imagery import get_or_create_timeline_request
+
+    parcel_id, stranded_id = _failed_runs_of_kinds(db, (kind, 0.02))
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert created is True
+    assert request.id != stranded_id
+    assert _run_count(db, parcel_id) == 2
+
+
+def test_three_stranded_runs_in_a_row_stop_the_parcel(db: Session) -> None:
+    """Two died before; the visit takes over the third and is answered with it.
+
+    Fails if a stranded run is ever left out of the count: then a parcel
+    that kills its worker is given a new worker to kill at every visit.
+    """
+    from app.services.imagery import failed_run_retry, get_or_create_timeline_request
+
+    parcel_id, _ = _failed_runs_of_kinds(db, ("janitor", 3), ("takeover", 2))
+    dying_id = _full_run(db, parcel_id, "processing", 1)
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert (request.id, created) == (dying_id, False)
+    assert _reload(db, dying_id) == ("failed", "failed")
+    assert _run_count(db, parcel_id) == 3
+    retry = failed_run_retry(db, parcel_id)
+    assert retry is not None
+    assert (retry.failures, retry.exhausted, retry.retry_at) == (3, True, None)
+
+
+@pytest.mark.parametrize("kind", ["sources", "timed out"])
+def test_a_run_its_sources_failed_still_waits_out_the_cooldown(db: Session, kind: str) -> None:
+    """A run the worker ended itself, by its sources or by its time limit, is
+    not a stranded one: the worker was alive to say so."""
+    from app.config import get_settings
+    from app.services.imagery import failed_run_retry, get_or_create_timeline_request
+
+    parcel_id, failed_id = _failed_runs_of_kinds(db, (kind, 1))
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert (request.id, created) == (failed_id, False)
+    assert _run_count(db, parcel_id) == 1
+    retry = failed_run_retry(db, parcel_id)
+    assert retry is not None and retry.retry_at is not None
+    expected = datetime.now(UTC) + timedelta(hours=get_settings().backfill_cooldown_hours - 1)
+    assert abs((retry.retry_at - expected).total_seconds()) < 60
+
+
+@pytest.mark.parametrize(
+    ("runs", "failures", "a_visit"),
+    [
+        ((("sources", 10), ("takeover", 0.02)), 2, "starts a run now"),
+        ((("janitor", 10), ("sources", 1)), 2, "waits"),
+        ((("janitor", 10), ("sources", 7)), 2, "starts a run now"),
+        ((("sources", 30), ("sources", 20), ("janitor", 0.02)), 3, "starts none"),
+        ((("takeover", 30), ("janitor", 20), ("sources", 10)), 3, "starts none"),
+        ((("janitor", 30), ("sources", 20), ("takeover", 0.02)), 3, "starts none"),
+    ],
+    ids=[
+        "sources then stranded",
+        "stranded then sources, inside the cooldown",
+        "stranded then sources, past the cooldown",
+        "two of sources then stranded",
+        "two stranded then sources",
+        "alternating",
+    ],
+)
+def test_the_two_kinds_mixed_count_together_and_the_newest_decides_the_wait(
+    client: TestClient,
+    db: Session,
+    runs: tuple[tuple[str, float], ...],
+    failures: int,
+    a_visit: str,
+) -> None:
+    """The status answer is read first and the search is run second: what the
+    page is told is what the next visit does."""
+    from app.services.imagery import failed_run_retry, get_or_create_timeline_request
+
+    parcel_id, newest_id = _failed_runs_of_kinds(db, *runs)
+
+    retry = failed_run_retry(db, parcel_id)
+    body = client.get(f"/api/v1/timeline-requests/{newest_id}").json()
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert retry is not None
+    assert retry.failures == failures
+    told = (body["retries_exhausted"], body["retry_at"] is not None)
+    assert (
+        told
+        == {
+            "starts a run now": (False, False),
+            "waits": (False, True),
+            "starts none": (True, False),
+        }[a_visit]
+    )
+    assert created is (a_visit == "starts a run now")
+    assert (request.id == newest_id) is (a_visit != "starts a run now")
+
+
+def test_the_held_list_has_no_parcel_whose_one_run_was_stranded(db: Session) -> None:
+    from app.services.imagery import held_failed_runs
+
+    _failed_runs_of_kinds(db, ("janitor", 0.02))
+    stopped, _ = _failed_runs_of_kinds(db, ("janitor", 3), ("takeover", 2), ("janitor", 1))
+
+    held = {retry.latest.parcel_id: retry.exhausted for retry in held_failed_runs(db)}
+
+    assert held == {stopped: True}

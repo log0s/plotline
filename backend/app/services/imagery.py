@@ -370,8 +370,9 @@ class FailedRunRetry:
 
     latest: TimelineRequest
     failures: int
-    # When a visit next starts a run. None once the limit is reached: then
-    # nothing that runs by itself starts one.
+    # When a visit next starts a run: in the past for a stranded run, which
+    # waits out nothing. None once the limit is reached: then nothing that
+    # runs by itself starts one.
     retry_at: datetime | None
 
     @property
@@ -397,8 +398,14 @@ def failed_run_retry(db: Session, parcel_id: uuid.UUID) -> FailedRunRetry | None
     asked nothing of any upstream, and replacing it at once is what gets a
     visitor their page after a worker outage (DS-1). ASSUMPTION: the worker
     writes a run's task rows before its first upstream request, in
-    ``_run_timeline_inner``. A run stranded after that point does count: a
-    parcel that kills its worker is the case a limit is for.
+    ``_run_timeline_inner``.
+
+    **A run stranded after that point counts, and waits out nothing** (owner,
+    2026-12-26). A dead worker is our failure and not an upstream's, and the
+    parcels it holds are new addresses with nothing to show, so the next
+    visit starts a run at once, as DS-1 built. It still counts toward the
+    limit: three in a row stop a parcel that kills its worker. Which kind the
+    newest failure is decides the wait. See ``_was_stranded``.
 
     ``requeue_parcels.py`` does not come through here, so an operator can
     always start a stopped parcel; if that run succeeds the count is over.
@@ -430,8 +437,21 @@ def failed_run_retry(db: Session, parcel_id: uuid.UUID) -> FailedRunRetry | None
     latest = failed[0]
     if len(failed) >= ledger_service.FAILED_RETRY_LIMIT:
         return FailedRunRetry(latest, len(failed), None)
+    if _was_stranded(latest):
+        return FailedRunRetry(latest, len(failed), as_utc(latest.created_at))
     cooldown = timedelta(hours=get_settings().backfill_cooldown_hours)
     return FailedRunRetry(latest, len(failed), as_utc(latest.created_at) + cooldown)
+
+
+def _was_stranded(run: TimelineRequest) -> bool:
+    """Whether a failed run was ended for its dead worker, not by its sources.
+
+    ASSUMPTION: the two messages are the only record of which it was, and
+    only ``_fail_stranded_request`` (a visit's takeover) and
+    ``sweep_stranded_work`` (the janitor) write them. A third way to fail a
+    stranded run must write one of them, or that run waits out a cooldown.
+    """
+    return run.error_message in (_TAKEOVER_ERROR, _STRANDED_ERROR)
 
 
 def held_failed_runs(db: Session) -> list[FailedRunRetry]:
