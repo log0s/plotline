@@ -86,6 +86,10 @@ def safe_int(value: Any) -> int | None:
         return None
 
 
+# Sorts after every real sequence or serial number.
+_LAST = 10**12
+
+
 # ── Normalized event dataclass ────────────────────────────────────────────────
 
 
@@ -893,7 +897,15 @@ class NewYorkCountyAdapter(CountyAdapter):
         if bldg_class:
             parts.append(f"({bldg_class.strip()})")
 
-        # Unique ID from block + lot + sale date
+        # Unique ID from block + lot + sale date.
+        #
+        # ACCEPTED, latent (CA-4): two apartments of one co-op share a lot,
+        # so two of them sold on one day would share this id and the second
+        # would not be stored. ASSUMPTION: that has not happened at any
+        # stored parcel. Read from both datasets on 2026-12-27 for the one
+        # parcel that holds sales: 9 rows, no two with the same block, lot
+        # and date. Putting the apartment in the id changes the id of every
+        # stored sale, so it waits for a read that finds a dropped one.
         block = row.get("block", "")
         lot = row.get("lot", "")
         sale_dt = row.get("sale_date", "")[:10]
@@ -932,16 +944,75 @@ class NewYorkCountyAdapter(CountyAdapter):
             # the second half of each year and no particular years: at one
             # address the 100 ended at July, of 197 (read 2026-12-27,
             # NEW-3). Every page is read now, in the dataset's row order.
-            rows = await query_socrata(
+            answer = await query_socrata(
                 self.DOMAIN,
                 self.PERMITS_RESOURCE,
                 where=where,
                 app_token=app_token,
             )
+            rows = PagedRows(self.first_issuances(answer.rows), answer.truncated)
         except QUERY_ERRORS as exc:
             logger.warning("NYC permits query failed", exc_info=exc)
             rows = None
         return _collect([rows], self._parse_permit)
+
+    @staticmethod
+    def permit_record_id(row: dict[str, Any]) -> str:
+        """One work permit: job, document, permit type and subtype.
+
+        The id was the job number alone, and a job is an application that
+        carries several permits: plumbing, mechanical and general work are
+        each issued their own. One address matched 55 rows and stored 34
+        (SA-12), and which permit of a job was kept was whichever arrived
+        first. Read from NYC's feed on 2026-12-27 for that address: 106 rows
+        are 58 jobs and 86 work permits. The other 20 rows are a permit
+        issued again: 15 renewals, and 5 rows the dataset holds twice under
+        two ``permit_si_no`` values and two date spellings. So
+        ``permit_si_no`` is not the id: it would show those five twice.
+
+        This is the form DOB writes a permit number in (``102011163-01-EW-OT``).
+        "" when the row has no job number, and such a row is not stored.
+        """
+        job = str(row.get("job__") or "").strip()
+        if not job:
+            return ""
+        rest = (row.get("job_doc___"), row.get("permit_type"), row.get("permit_subtype"))
+        return "-".join([job, *(str(part).strip() for part in rest if part)])
+
+    @classmethod
+    def _issuance_order(cls, row: dict[str, Any]) -> tuple[int, date, int]:
+        sequence = safe_int(row.get("permit_sequence__"))
+        serial = safe_int(row.get("permit_si_no"))
+        return (
+            _LAST if sequence is None else sequence,
+            cls._parse_nyc_date(row.get("issuance_date")) or date.max,
+            _LAST if serial is None else serial,
+        )
+
+    @classmethod
+    def first_issuances(cls, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One row per work permit: the first time it was issued.
+
+        The rule, in order: the lowest ``permit_sequence__`` (01 is the
+        initial issue, 02 on are renewals), then the earliest issuance date,
+        then the lowest ``permit_si_no``. The last only separates the rows
+        the dataset holds twice, which differ in nothing a card shows. A
+        renewal is the same permit with a later expiry, so it is not a card
+        of its own; its date is not the date the permit was issued.
+
+        Rows with no job number have no id and are passed through.
+        """
+        first: dict[str, dict[str, Any]] = {}
+        no_id: list[dict[str, Any]] = []
+        for row in rows:
+            record_id = cls.permit_record_id(row)
+            if not record_id:
+                no_id.append(row)
+            elif record_id not in first or cls._issuance_order(row) < cls._issuance_order(
+                first[record_id]
+            ):
+                first[record_id] = row
+        return [*first.values(), *no_id]
 
     def _parse_permit(self, row: dict[str, Any]) -> PropertyEventData:
         event_date = self._parse_nyc_date(row.get("issuance_date"))
@@ -979,7 +1050,7 @@ class NewYorkCountyAdapter(CountyAdapter):
             permit_valuation=None,
             description=" ".join(parts),
             source="nyc_permits",
-            source_record_id=row.get("job__") or "",
+            source_record_id=self.permit_record_id(row),
             raw_data=row,
             situs_address=situs,
         )

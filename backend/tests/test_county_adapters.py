@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -879,6 +880,99 @@ async def test_a_cut_answer_reaches_the_rollup_as_cut_with_its_rows() -> None:
 
     assert (result.queries_attempted, result.queries_failed, result.queries_truncated) == (1, 0, 1)
     assert len(result.events) == 1
+
+
+# ── NYC permits: one row per work permit, kept by a rule ────────────────────
+#
+# Modelled on the rows NYC's feed held for one address on 2026-12-27: a job
+# is an application, and it carries several permits. The id was the job.
+
+
+def _dob(
+    job: str, doc: str, kind: str, subtype: str | None, sequence: str, issued: str, serial: str
+) -> dict[str, Any]:
+    row = {
+        "job__": job,
+        "job_doc___": doc,
+        "permit_type": kind,
+        "permit_sequence__": sequence,
+        "issuance_date": issued,
+        "permit_si_no": serial,
+        "filing_status": "INITIAL" if sequence == "01" else "RENEWAL",
+        "house__": "2",
+        "street_name": "BROADWAY",
+    }
+    if subtype:
+        row["permit_subtype"] = subtype
+    return row
+
+
+_ONE_JOB = [
+    _dob("102011163", "02", "EW", "MH", "02", "05/08/2001", "1397322"),  # a renewal
+    _dob("102011163", "01", "EW", "OT", "01", "05/11/1999", "1165247"),  # held twice,
+    _dob("102011163", "01", "EW", "OT", "01", "1999-05-11", "906469"),  # in two spellings
+    _dob("102011163", "03", "PL", None, "01", "05/25/1999", "1171953"),
+    _dob("102011163", "02", "EW", "MH", "01", "05/11/1999", "1165284"),
+    _dob("102011163", "04", "EW", "OT", "01", "05/11/1999", "1165288"),  # another document
+]
+
+
+def test_a_nyc_permit_id_tells_the_permits_of_one_job_apart() -> None:
+    """Delete-the-fix: key by ``job__`` again and all six rows share one id."""
+    ids = {NewYorkCountyAdapter.permit_record_id(row) for row in _ONE_JOB}
+
+    assert ids == {
+        "102011163-01-EW-OT",
+        "102011163-02-EW-MH",
+        "102011163-03-PL",
+        "102011163-04-EW-OT",
+    }
+    assert NewYorkCountyAdapter.permit_record_id({"permit_type": "EW"}) == ""
+
+
+@pytest.mark.parametrize("rows", [_ONE_JOB, _ONE_JOB[::-1]], ids=["as read", "reversed"])
+def test_a_permit_issued_more_than_once_is_kept_by_rule_not_by_arrival(
+    rows: list[dict[str, Any]],
+) -> None:
+    """The first issuance, then the lower serial of two identical rows.
+
+    Delete-the-fix: keep whichever row arrives first and one of the two
+    orders keeps the renewal and the higher serial.
+    """
+    kept = {
+        NewYorkCountyAdapter.permit_record_id(row): row["permit_si_no"]
+        for row in NewYorkCountyAdapter.first_issuances(rows)
+    }
+
+    assert kept == {
+        "102011163-01-EW-OT": "906469",
+        "102011163-02-EW-MH": "1165284",
+        "102011163-03-PL": "1171953",
+        "102011163-04-EW-OT": "1165288",
+    }
+
+
+@pytest.mark.asyncio
+async def test_nyc_permits_returns_each_work_permit_once() -> None:
+    adapter = NewYorkCountyAdapter()
+    with patch(
+        "app.services.county_adapters.query_socrata",
+        new_callable=AsyncMock,
+        return_value=PagedRows(list(_ONE_JOB)),
+    ):
+        result = await adapter.fetch_permits("2", "BROADWAY")
+
+    ids = [event.source_record_id for event in result.events]
+    assert sorted(ids) == [
+        "102011163-01-EW-OT",
+        "102011163-02-EW-MH",
+        "102011163-03-PL",
+        "102011163-04-EW-OT",
+    ]
+    # The mechanical permit is dated by its first issue, not its renewal.
+    mechanical = next(e for e in result.events if e.source_record_id == "102011163-02-EW-MH")
+    assert mechanical.event_date == date(1999, 5, 11)
+    assert "RENEWAL" not in mechanical.description
 
 
 @pytest.mark.asyncio
