@@ -505,6 +505,60 @@ def test_a_record_with_no_address_is_kept() -> None:
     assert match_records("100 MAIN ST", [None, "100 OAK ST"]).keep == [True, False]
 
 
+# ── A street type the parcel's street lacks (STATUS.md UA-2) ─────────────────
+#
+# Parcel 64a47cd8 is 2 Broadway. Its permit answer of 2026-12-27 held 86 rows
+# for 2 BROADWAY and 4 for 2 BROADWAY TERRACE, another building in another
+# ZIP, and all 90 were kept.
+
+_TWO_BROADWAY = "2 BROADWAY, NEW YORK, NY, 10004"
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["2 BROADWAY TERRACE", "2 BROADWAY TER", "2 Broadway Terrace 3", "2 BROADWAY PLACE"],
+    ids=["production's record", "abbreviated", "with a unit", "another type"],
+)
+def test_a_street_type_the_parcel_lacks_is_another_street(record: str) -> None:
+    """Delete-the-fix: put ``parcel.suffix and`` back in ``extra_directions``
+    and each of these is the parcel's own street."""
+    assert extra_directions(_TWO_BROADWAY, record) is None
+    assert not is_address_match(_TWO_BROADWAY, record)
+
+
+@pytest.mark.parametrize("record", ["2 BROADWAY", "2 Broadway 22ND FL", "2 BROADWAY 1410"])
+def test_a_parcel_on_a_street_with_no_type_keeps_its_own_records(record: str) -> None:
+    assert is_address_match(_TWO_BROADWAY, record)
+
+
+@pytest.mark.parametrize("implied", [frozenset[str](), None], ids=["New York", "county not known"])
+def test_productions_answer_keeps_the_86_and_drops_the_4(implied: frozenset[str] | None) -> None:
+    """Fail-closed whatever is known of the county: a lone extra type is not
+    kept the way a lone extra direction is where nothing is known."""
+    records = ["2 BROADWAY"] * 86 + ["2 BROADWAY TERRACE"] * 4
+
+    result = match_records(_TWO_BROADWAY, records, implied_directions=implied)
+
+    assert result.keep == [True] * 86 + [False] * 4
+    assert result.undecided == frozenset()
+
+
+def test_an_answer_that_is_all_the_other_street_keeps_nothing() -> None:
+    """Complete with zero: the answer was read, and none of it is the parcel's."""
+    result = match_records(_TWO_BROADWAY, ["2 BROADWAY TERRACE"] * 4)
+
+    assert result.keep == [False] * 4
+
+
+def test_a_record_that_drops_the_parcels_type_is_still_kept() -> None:
+    """The other way round is accepted, not fixed (UA-4): Denver writes
+    ``2901 BLAKE`` for Blake Street. A different type is still another street."""
+    parcel = "2901 BLAKE ST, DENVER, CO, 80205"
+
+    assert is_address_match(parcel, "2901 BLAKE")
+    assert not is_address_match(parcel, "2901 BLAKE AVE")
+
+
 # ── extract_search_terms ──────────────────────────────────────────────────────
 
 

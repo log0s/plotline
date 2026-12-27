@@ -459,7 +459,17 @@ def extra_directions(parcel_address: str, record_address: str) -> frozenset[str]
     record = _match_record(parcel, record_address)
     if record is None:
         return None
-    if parcel.suffix and record.suffix and parcel.suffix != record.suffix:
+    # A street type the parcel's street lacks is another street, as one that
+    # differs is: 2 BROADWAY kept four permits of 2 BROADWAY TERRACE, another
+    # building in another ZIP (UA-2). Fail-closed, as an extra direction is.
+    #
+    # The other way round stays open, as a record that drops the parcel's
+    # direction does: a record with no type passes. ASSUMPTION (UA-4): a
+    # county that leaves the type off has no second street of that name at
+    # that number. Counted in production on 2026-12-27: 5 of 2,089 stored
+    # rows, all Denver permits, on 3 parcels that each hold rows with the
+    # type written out.
+    if record.suffix and record.suffix != parcel.suffix:
         return None
     if not (parcel.directions <= record.directions or record.directions <= parcel.directions):
         return None
@@ -480,9 +490,10 @@ def is_address_match(parcel_address: str, record_address: str) -> bool:
     The suffix and the directions are not name words and are compared on
     their own:
 
-    * A suffix rejects only when both sides have a known one and they
-      differ: ``100 MAIN ST`` is not ``100 MAIN AVE``. A record with no
-      suffix passes (Denver writes ``2901 BLAKE``).
+    * A suffix rejects when the record has a known one that is not the
+      parcel's: ``100 MAIN ST`` is not ``100 MAIN AVE``, and ``2 BROADWAY``
+      is not ``2 BROADWAY TERRACE`` (UA-2). A record with no suffix passes
+      (Denver writes ``2901 BLAKE``).
     * A direction rejects only when the two sides disagree: ``100 N MAIN
       ST`` is not ``100 S MAIN ST``. One side leaving a direction out
       passes, because the Census drops directions that county records keep

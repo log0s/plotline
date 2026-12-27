@@ -1186,6 +1186,73 @@ async def test_fetch_property_filters_other_addresses() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("own", "expected_ids"),
+    [(3, ["own-0", "own-1", "own-2"]), (0, [])],
+    ids=["the parcel's own and the other street's", "only the other street's"],
+)
+async def test_fetch_property_drops_a_street_that_adds_a_type(
+    own: int, expected_ids: list[str]
+) -> None:
+    """UA-2: 2 Broadway kept the permits of 2 Broadway Terrace. An answer that
+    is all the other street is complete with zero, not a failure.
+
+    Delete-the-fix: the suffix rule in ``extra_directions``.
+    """
+    from app.services.county_adapters import PropertyEventData, SourceFetchResult
+    from app.tasks.timeline import _fetch_property
+
+    def permit(record_id: str, situs: str) -> PropertyEventData:
+        return PropertyEventData(
+            event_type="permit_other",
+            event_date=None,
+            sale_price=None,
+            permit_type="Minor Alteration",
+            permit_description=None,
+            permit_valuation=None,
+            description="Minor Alteration",
+            source="nyc_permits",
+            source_record_id=record_id,
+            raw_data={},
+            situs_address=situs,
+        )
+
+    events = [permit(f"own-{n}", "2 BROADWAY") for n in range(own)]
+    events += [permit(f"terrace-{n}", "2 BROADWAY TERRACE") for n in range(4)]
+
+    mock_adapter = MagicMock()
+    mock_adapter.implied_directions = frozenset()
+    mock_adapter.fetch_sales = AsyncMock(return_value=SourceFetchResult(queries_attempted=2))
+    mock_adapter.fetch_permits = AsyncMock(
+        return_value=SourceFetchResult(events=events, queries_attempted=1)
+    )
+
+    mock_db = MagicMock()
+    mock_db.__enter__ = MagicMock(return_value=mock_db)
+    mock_db.__exit__ = MagicMock(return_value=False)
+    mock_db.execute.return_value.scalars.return_value.first.return_value = MagicMock()
+
+    with (
+        patch("app.db.SessionLocal", return_value=mock_db),
+        patch("app.tasks.timeline.get_adapter_for_county", return_value=mock_adapter),
+        patch("app.tasks.timeline.property_events_service.upsert_property_event") as mock_upsert,
+        patch(
+            "app.tasks.timeline.property_events_service.count_property_events",
+            return_value=own,
+        ),
+        patch("app.tasks.timeline.imagery_service.update_request_task") as mock_update,
+    ):
+        await _fetch_property(
+            uuid.uuid4(), uuid.uuid4(), "New York", "36", "2 BROADWAY, NEW YORK, NY, 10004"
+        )
+
+    assert [c.kwargs["source_record_id"] for c in mock_upsert.call_args_list] == expected_ids
+    statuses = [c[0][2] for c in mock_update.call_args_list]
+    assert statuses[-1] == "complete"
+    assert "failed" not in statuses and "partial" not in statuses
+
+
+@pytest.mark.asyncio
 async def test_fetch_property_all_queries_failed_marks_task_failed() -> None:
     """A county portal outage is a failure, not 'complete with 0 items' —
     complete-with-0 reads as 'no records at this address' forever."""

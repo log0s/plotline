@@ -184,3 +184,57 @@ def test_delete_needs_the_expected_count(
 
     assert exc.value.code == 2
     assert "--delete needs --expect N" in capsys.readouterr().err
+
+
+# ── The four rows of UA-2: another street's permits under 2 Broadway ─────────
+
+
+@pytest.fixture
+def two_broadway(db: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
+    """Production's 64a47cd8 in small: rows stored before the matcher learned
+    that a street type the parcel lacks is another street."""
+    parcel = _parcel(db, "2 BROADWAY, NEW YORK, NY, 10004", "New York", "36")
+
+    def permits(street: str, count: int) -> list[str]:
+        return [
+            _row(
+                db,
+                parcel,
+                "nyc_permits",
+                {"house__": "2", "street_name": street, "job__": f"{street}-{n}"},
+            )
+            for n in range(count)
+        ]
+
+    ids = {"own": permits("BROADWAY", 6), "terrace": permits("BROADWAY TERRACE", 4)}
+    db.flush()
+    monkeypatch.setattr(script, "SessionLocal", lambda: contextlib.nullcontext(db))
+    return ids
+
+
+def test_the_dry_run_finds_the_four_rows_of_the_other_street(
+    db: Session, two_broadway: dict[str, list[str]], monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """Delete-the-fix: without the matcher's rule this prints 0 of 10, which
+    is what the recheck of 2026-12-26 printed for these rows in production."""
+    monkeypatch.setattr(sys, "argv", ["recheck_property_events.py"])
+
+    script.main()
+
+    out = capsys.readouterr().out
+    assert "New York, 36: 4 / 10" in out
+    assert "4 x nyc_permits  2 BROADWAY TERRACE" in out
+    assert "TOTAL: 4 of 10 stored row(s) fail the matcher." in out
+    assert "--delete --expect 4" in out
+    assert _remaining(db) == {*two_broadway["own"], *two_broadway["terrace"]}
+
+
+def test_the_delete_removes_the_four_and_keeps_the_parcels_own(
+    db: Session, two_broadway: dict[str, list[str]], monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["recheck_property_events.py", "--delete", "--expect", "4"])
+
+    script.main()
+
+    assert "Deleted 4 row(s)." in capsys.readouterr().out
+    assert _remaining(db) == set(two_broadway["own"])
