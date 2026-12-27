@@ -332,6 +332,10 @@ Three things about this table:
 6. **Nothing is drawn for the run above.** No status, no skeleton.
 7. **The store's snapshots are synced, never cached elsewhere.** A component
    that keeps its own copy of a row brings TM-1 back.
+   *Later (2026-12-26): and a map effect never runs on the row object. It
+   runs on `useLayerSnapshot(row)`, which changes only when the layer would.
+   An effect on the object brings ES-8 back. See "After the review at
+   `77b871e`", 1.*
 8. **The thumbnail failure is per scene.**
 9. **The key handler's two early returns.**
 10. **The right-hand axis on the income and home-value chart, at every
@@ -589,4 +593,47 @@ Run at `4908dcf`, after the three commits above (`df9af2e`, `2ad8f7e`,
 The local stack was then brought up on this head for the owner's browser
 session, with one local test parcel made for it. Nothing about that session
 is in the repository.
+
+## After the review at `77b871e` (2026-12-26)
+
+The owner's reviewer read the branch at `77b871e` and drove Chrome against
+the local stack. One defect was found, and fixed on this branch.
+
+### 1. ES-8: a list refresh rebuilt the map layer
+
+- **Found in the browser:** on a local parcel during a first run, with one
+  NAIP row selected and nothing touched, the map made 0 tile requests for
+  24 s. Then the list went from 26 to 69 rows and 80 tiles were requested
+  again in under a second. The same at 14 to 26 rows. The picture dropped
+  out and faded back in each time a source landed.
+- **This batch made it.** It came with TM-1's sync (`d3831a8`).
+- **Cause, checked:** the query's structural sharing matches array items by
+  index, so a row inserted ahead of the selected one gives every later row a
+  new object. `syncSnapshots` handed that object to the store, the two map
+  effects ran on the object, and `applyImageryLayer` removes and re-adds its
+  sources. For Landsat and Sentinel-2 the same effect eased the zoom back
+  to 13.
+- **Reproduced first:** three new page tests failed at `77b871e`. The stub
+  map counted one more `addSource` and one more `easeTo` after the refresh.
+- **Changed:** the map effects run on what the layer is built from.
+  `imageryLayerKey` is the row's id, `scene_key`, mosaic count and bounds:
+  everything `applyImageryLayer` reads. `useLayerSnapshot` gives a map the
+  same object for as long as that key is the same. `MapView` and
+  `CompareView` each take one line. The store still holds the fresh rows.
+- **Why the key and not a whole-row comparison in the store:** the list's
+  `cog_url` and mosaic URLs are signed, and a token changes when its cache
+  entry expires. A whole-row comparison would rebuild the layer on a
+  refresh that changed no tile address.
+- **TM-1 still holds:** a new `scene_key` is a new key, and the layer is
+  rebuilt.
+- **Not seen in a browser.** The tests run in jsdom against a stub map.
+
+| Fix removed | Fails |
+|---|---|
+| The maps run on the row object again | "adds no source and does not move the zoom when rows land ahead of the selected one", "adds no source to either map of a compare pair", "adds no source when the row comes back with its URLs signed again" |
+| Only the main map is keyed | the compare-pair test |
+| Only the compare maps are keyed | the first and the third |
+| The key is the whole row | the signed-again page test, and the unit test "is the same for a row whose URLs were signed again" |
+| The key leaves the scene out | TM-1's "draws the selected row's new scene…" and "draws both compared rows' new scenes", "adds one when the selected row's scene changes", and the unit test "changes with the row, the scene, the mosaic and the bounds" |
+| The key leaves the mosaic count out, or the bounds | that unit test |
 

@@ -11,7 +11,10 @@ import { LocateFixed } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import { SOURCE_LABELS, TOPO_DATE_CAVEAT } from "../constants";
 import { useAppStore } from "../store";
-import { applyImageryLayer } from "../utils/applyImageryLayer";
+import {
+  applyImageryLayer,
+  useLayerSnapshot,
+} from "../utils/applyImageryLayer";
 import { scheduleWarmup } from "../utils/warmup";
 import type { GeocodeResponse, ImagerySnapshot } from "../types";
 
@@ -327,8 +330,9 @@ function SnapshotLabel({
 function useApplySnapshot(
   mapRef: React.RefObject<maplibregl.Map | null>,
   readyRef: React.RefObject<boolean>,
-  snapshot: ImagerySnapshot | null,
+  row: ImagerySnapshot | null,
 ) {
+  const snapshot = useLayerSnapshot(row);
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;

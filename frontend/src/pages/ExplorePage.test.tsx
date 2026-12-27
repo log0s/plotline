@@ -37,7 +37,7 @@ import { demographicsStapleton } from "../test/fixtures/demographics-stapleton";
 import { eventsStapleton } from "../test/fixtures/events-stapleton";
 import { geocodeStapleton } from "../test/fixtures/geocode-stapleton";
 import { parcelStapleton } from "../test/fixtures/parcel-stapleton";
-import { shownTiles } from "../test/maplibreStub";
+import { mapWork, shownTiles } from "../test/maplibreStub";
 
 vi.mock("maplibre-gl", () => import("../test/maplibreStub"));
 
@@ -973,6 +973,74 @@ describe("the selection follows the row (TM-1)", () => {
 
     expect(pressed()).toEqual([named(NAIP_NEW)]);
     expect(shownTiles().flat()).not.toContain(tilesOf(LANDSAT));
+  });
+});
+
+/** The same row with its URLs signed again: same picture, new tokens. */
+const resigned = (row: ImagerySnapshot): ImagerySnapshot => ({
+  ...row,
+  cog_url: `${row.cog_url}${row.cog_url.includes("?") ? "&" : "?"}sig=another`,
+  additional_cog_urls:
+    row.additional_cog_urls?.map((url) => url && `${url}&sig=another`) ?? null,
+});
+
+// STATUS.md ES-8. The list comes back as new objects for every row behind an
+// inserted one, and TM-1's sync handed those to the maps, which rebuilt their
+// layers: the picture dropped out and faded back in each time a source landed
+// during a first run, and a Landsat or Sentinel-2 view was zoomed out again.
+describe("a list refresh leaves an unchanged picture alone (ES-8)", () => {
+  it("adds no source and does not move the zoom when rows land ahead of the selected one", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_NEW]);
+    fireEvent.click(card(LANDSAT));
+    await pass(500);
+    expect(shownTiles()).toEqual([[tilesOf(LANDSAT)]]);
+    const before = mapWork();
+    expect(before[0].zoomsEased).toBeGreaterThan(0);
+
+    await relist([TOPO, LANDSAT, NAIP_OLD, NAIP_NEW]);
+
+    expect(card(TOPO)).toBeInTheDocument();
+    expect(pressed()).toEqual([named(LANDSAT)]);
+    expect(shownTiles()).toEqual([[tilesOf(LANDSAT)]]);
+    expect(mapWork()).toEqual(before);
+  });
+
+  it("adds no source to either map of a compare pair", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_NEW]);
+    fireEvent.click(control("Compare"));
+    fireEvent.click(card(LANDSAT));
+    fireEvent.click(card(NAIP_NEW));
+    await pass(500);
+    expect(shownTiles()).toEqual([[tilesOf(LANDSAT)], [tilesOf(NAIP_NEW)]]);
+    const before = mapWork();
+
+    await relist([TOPO, LANDSAT, NAIP_OLD, NAIP_NEW]);
+
+    expect(card(TOPO)).toBeInTheDocument();
+    expect(pressed()).toEqual([named(LANDSAT), named(NAIP_NEW)]);
+    expect(shownTiles()).toEqual([[tilesOf(LANDSAT)], [tilesOf(NAIP_NEW)]]);
+    expect(mapWork()).toEqual(before);
+  });
+
+  it("adds no source when the row comes back with its URLs signed again", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_OLD, NAIP_NEW]);
+    const before = mapWork();
+
+    await relist([LANDSAT, NAIP_OLD, resigned(NAIP_NEW)]);
+
+    expect(pressed()).toEqual([named(NAIP_NEW)]);
+    expect(mapWork()).toEqual(before);
+  });
+
+  it("adds one when the selected row's scene changes", async () => {
+    await openBeforeRelist([LANDSAT, NAIP_OLD, NAIP_NEW]);
+    const before = mapWork();
+    const fresh = replaced(NAIP_NEW, "2024-07-04");
+
+    await relist([TOPO, LANDSAT, NAIP_OLD, fresh]);
+
+    expect(shownTiles()).toEqual([[tilesOf(fresh)]]);
+    expect(mapWork()[0].sourcesAdded).toBeGreaterThan(before[0].sourcesAdded);
   });
 });
 

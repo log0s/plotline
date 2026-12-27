@@ -16,7 +16,10 @@ import { Info, LocateFixed } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import { SOURCE_LABELS, TOPO_DATE_CAVEAT } from "../constants";
 import { useAppStore } from "../store";
-import { applyImageryLayer } from "../utils/applyImageryLayer";
+import {
+  applyImageryLayer,
+  useLayerSnapshot,
+} from "../utils/applyImageryLayer";
 import { scheduleWarmup } from "../utils/warmup";
 import type { GeocodeResponse, ImagerySnapshot } from "../types";
 
@@ -43,7 +46,9 @@ export function MapView({ parcel, sheetY }: MapViewProps) {
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const mapReadyRef = useRef(false);
 
-  const { selectedSnapshot } = useAppStore();
+  const layerSnapshot = useLayerSnapshot(
+    useAppStore((state) => state.selectedSnapshot),
+  );
   const [infoChip, setInfoChip] = useState<ImagerySnapshot | null>(null);
   const [topoTooltip, setTopoTooltip] = useState(false);
   const [webglSupported] = useState(isWebGLSupported);
@@ -177,10 +182,10 @@ export function MapView({ parcel, sheetY }: MapViewProps) {
       }
     };
 
-    apply(selectedSnapshot);
+    apply(layerSnapshot);
 
     return () => cancelWarmup?.();
-  }, [webglSupported, selectedSnapshot, parcel.latitude, parcel.longitude]);
+  }, [webglSupported, layerSnapshot, parcel.latitude, parcel.longitude]);
 
   if (!webglSupported) {
     return (

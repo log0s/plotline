@@ -1,7 +1,7 @@
 import type maplibregl from "maplibre-gl";
 import { describe, expect, it } from "vitest";
 import type { ImagerySnapshot } from "../types";
-import { applyImageryLayer } from "./applyImageryLayer";
+import { applyImageryLayer, imageryLayerKey } from "./applyImageryLayer";
 
 const TILES = "/api/v1/imagery/row-1/tiles/{z}/{x}/{y}";
 
@@ -93,5 +93,38 @@ describe("applyImageryLayer tile addresses", () => {
       "plotline-imagery-cog-1": `${TILES}?cog=1`,
     });
     expect(tileAddresses(withKey(null))).toEqual(tileAddresses(withoutKey()));
+  });
+});
+
+// STATUS.md ES-8. The maps rebuild their layers when this key changes and
+// only then, so it has to change with everything the layers are built from
+// and with nothing else.
+describe("imageryLayerKey", () => {
+  const keyed = withKey("naip:a");
+
+  it("is the same for a row whose URLs were signed again", () => {
+    const resigned: ImagerySnapshot = {
+      ...keyed,
+      cog_url: "https://example.com/a.tif?sig=another",
+      additional_cog_urls: ["https://example.com/a2.tif?sig=another"],
+      thumbnail_url: "https://example.com/a.png?sig=another",
+    };
+
+    expect(imageryLayerKey(resigned)).toBe(imageryLayerKey(keyed));
+    expect(tileAddresses(resigned)).toEqual(tileAddresses(keyed));
+  });
+
+  it("changes with the row, the scene, the mosaic and the bounds", () => {
+    const others: ImagerySnapshot[] = [
+      { ...keyed, id: "row-2" },
+      { ...keyed, scene_key: "naip:b" },
+      { ...keyed, additional_cog_urls: null },
+      { ...keyed, bbox: [-105, 39, -104, 40] },
+    ];
+
+    for (const other of others) {
+      expect(imageryLayerKey(other)).not.toBe(imageryLayerKey(keyed));
+    }
+    expect(imageryLayerKey(null)).not.toBe(imageryLayerKey(keyed));
   });
 });

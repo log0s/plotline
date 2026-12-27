@@ -18,6 +18,8 @@ class StubMap {
   private sources = new Map<string, RasterSource>();
   private layers: { id: string }[] = [];
   removed = false;
+  sourcesAdded = 0;
+  zoomsEased = 0;
 
   constructor() {
     maps.push(this);
@@ -52,6 +54,7 @@ class StubMap {
   }
 
   addSource(id: string, source: RasterSource) {
+    this.sourcesAdded += 1;
     this.sources.set(id, source);
   }
 
@@ -97,7 +100,9 @@ class StubMap {
 
   setPaintProperty() {}
   flyTo() {}
-  easeTo() {}
+  easeTo() {
+    this.zoomsEased += 1;
+  }
   jumpTo() {}
 }
 
@@ -118,6 +123,16 @@ class Control {}
 /** One list per mounted map, in the order the maps were created. */
 export function shownTiles(): string[][] {
   return maps.filter((map) => !map.removed).map((map) => map.tiles());
+}
+
+/**
+ * What the page has made the mounted maps do so far: sources added (each one
+ * drops the picture and asks for its tiles again) and eases of the zoom.
+ */
+export function mapWork(): { sourcesAdded: number; zoomsEased: number }[] {
+  return maps
+    .filter((map) => !map.removed)
+    .map(({ sourcesAdded, zoomsEased }) => ({ sourcesAdded, zoomsEased }));
 }
 
 export function resetMaps(): void {

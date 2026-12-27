@@ -6,6 +6,7 @@
  * raster source+layer is added per COG, stacked in order so later tiles
  * cover any transparent pixels in the primary tile.
  */
+import { useState } from "react";
 import type maplibregl from "maplibre-gl";
 import type { ImagerySnapshot } from "../types";
 
@@ -40,6 +41,41 @@ function collectManagedIds(
     }
   }
   return { layers, sources };
+}
+
+/**
+ * Everything `applyImageryLayer` reads from a snapshot. Two snapshots with
+ * one key build the same sources, whatever else differs between them.
+ */
+export function imageryLayerKey(snapshot: ImagerySnapshot | null): string {
+  if (!snapshot) return "";
+  return JSON.stringify([
+    snapshot.id,
+    snapshot.scene_key ?? null,
+    snapshot.additional_cog_urls?.length ?? 0,
+    snapshot.bbox ?? null,
+  ]);
+}
+
+/**
+ * The snapshot a map builds its layers from: the same object for as long as
+ * the layers would be the same.
+ *
+ * A map effect must not run on the row object. Every refetch of the list
+ * hands back a new object for a row whose index moved, which is every row
+ * behind one that a source just added, and for a row whose URLs were signed
+ * again. Rebuilding on that dropped the picture and faded it back in with
+ * nothing changed, and eased a Landsat or Sentinel-2 view out again
+ * (STATUS.md ES-8). A new `scene_key` is a new key, so a replaced scene is
+ * still drawn (TM-1).
+ */
+export function useLayerSnapshot(
+  snapshot: ImagerySnapshot | null,
+): ImagerySnapshot | null {
+  const [held, setHeld] = useState(snapshot);
+  if (imageryLayerKey(held) === imageryLayerKey(snapshot)) return held;
+  setHeld(snapshot);
+  return snapshot;
 }
 
 export function applyImageryLayer(
