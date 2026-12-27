@@ -1714,6 +1714,9 @@ async def _run_timeline_inner(timeline_request_id: str) -> dict[str, Any]:
                 "running": sorted(scoped),
             },
         )
+        # Before any upstream request, and it has to stay so: a failed run
+        # with no task rows is read as one that never started, and is not
+        # counted against the parcel (``imagery.failed_run_retry``, RT-3).
         imagery_service.create_request_tasks(
             db,
             timeline_request_id=req_uuid,

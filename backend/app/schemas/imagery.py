@@ -48,6 +48,13 @@ class TimelineRequestResponse(BaseModel):
     completed_at: datetime | None = None
     error_message: str | None = None
     tasks: list[TimelineRequestTaskResponse] = []
+    # For a failed full run, what a new visit will do (RT-3). `retries_exhausted`
+    # false with no `retry_at`: a visit starts a new run now. With a `retry_at`:
+    # a visit starts one from that time on. `retries_exhausted` true: no visit
+    # starts one. Both null for any other run. A page reading an API that
+    # predates them sees neither, and that API did retry at every visit.
+    retry_at: datetime | None = None
+    retries_exhausted: bool | None = None
 
     model_config = {"from_attributes": True}
 

@@ -70,6 +70,27 @@ function progressLabel(
   return parts.join(" · ");
 }
 
+/**
+ * What a refresh will do about a failed run (STATUS.md RT-3). A parcel whose
+ * runs keep failing is not given a new one at every visit, so "Refresh the
+ * page to try again" is said only when a refresh will.
+ */
+function retrySentence(run: TimelineRequest | null): string {
+  if (run?.retries_exhausted) {
+    return "This has failed several times in a row, so refreshing will not try again.";
+  }
+  const retryAt = run?.retry_at ? new Date(run.retry_at) : null;
+  if (retryAt && retryAt.getTime() > Date.now()) {
+    const when = retryAt.toLocaleString(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return `Refreshing will not try again yet. A refresh after ${when} will.`;
+  }
+  return "Refresh the page to try again.";
+}
+
 function formatPrice(price: number): string {
   if (price >= 1_000_000) return `$${(price / 1_000_000).toFixed(1)}M`;
   if (price >= 1_000) return `$${(price / 1_000).toFixed(0)}K`;
@@ -549,7 +570,7 @@ export function Timeline({
               : ""}
             .
             <br />
-            Refresh the page to try again.
+            {retrySentence(timelineStatus)}
           </div>
         )}
 

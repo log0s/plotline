@@ -99,3 +99,33 @@ def test_stale_bucket_is_silent_when_nothing_is_stale(
     script._print_stale(rows)
 
     assert capsys.readouterr().out == ""
+
+
+def test_stopped_runs_lists_the_parcels_a_visit_starts_nothing_for(
+    committing_db: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """RT-3's read-only command: one parcel at the limit, one in its cooldown.
+
+    It prints that list and not the ledger report.
+    """
+    from tests.test_imagery import _parcel_with_failed_runs
+
+    with committing_db() as db:
+        stopped, _ = _parcel_with_failed_runs(db, 30, 20, 10)
+        cooling, _ = _parcel_with_failed_runs(db, 1)
+    monkeypatch.setattr(script, "SessionLocal", committing_db)
+    monkeypatch.setattr(sys, "argv", ["ledger_gaps.py", "--stopped-runs"])
+
+    script.main()
+
+    out = capsys.readouterr().out
+    at_limit, waiting = out.split("Waiting out the cooldown")
+    assert "Stopped at the limit (3 failed full runs in a row): 1 parcel(s)." in at_limit
+    assert f"{stopped}  failed 3 in a row" in at_limit
+    assert "requeue_parcels.py --require-sha" in at_limit
+    assert waiting.startswith(" before a visit tries again: 1 parcel(s).")
+    assert f"{cooling}  failed 1 in a row" in waiting
+    assert "retry from" in waiting
+    assert "triples with a recorded outcome" not in out

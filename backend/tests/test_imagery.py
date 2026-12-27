@@ -1857,12 +1857,30 @@ def test_a_backfill_replaces_a_stranded_scoped_request(
 
 
 def test_a_page_visit_takeover_fails_the_task_rows_too(db: Session) -> None:
-    """The full-scope takeover already replaced the request. It left the
-    task rows in flight under a failed request, for the janitor to find."""
+    """The full-scope takeover left the task rows in flight under a failed
+    request, for the janitor to find.
+
+    Since RT-3 a run that died after reaching a worker is a failed full run
+    like any other: the visit that takes it over is answered with it until
+    its cooldown is over, and then replaces it.
+    """
     from app.services.imagery import get_or_create_timeline_request
 
     stranded_id, parcel_id = _stranded_setup(
         db, request_status="processing", task_status="processing", age_minutes=60
+    )
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert (request.id, created) == (stranded_id, False)
+    assert _reload(db, stranded_id) == ("failed", "failed")
+
+
+def test_a_takeover_past_the_cooldown_replaces_the_run(db: Session) -> None:
+    from app.services.imagery import get_or_create_timeline_request
+
+    stranded_id, parcel_id = _stranded_setup(
+        db, request_status="processing", task_status="processing", age_minutes=7 * 60
     )
 
     request, created = get_or_create_timeline_request(db, parcel_id)
@@ -3182,3 +3200,287 @@ def test_the_stac_callback_refuses_a_scene_the_row_no_longer_serves(
     assert replaced.status_code == 404
     assert current.status_code == 200
     assert current.json()["id"] == "LT05_B"
+
+
+# ── A failed full run is limited as a failed source is (STATUS.md RT-3) ──────
+#
+# Three states, and each is tested at the service and at the route: a visit
+# starts a run now, a visit starts one after the cooldown, no visit starts one.
+
+
+def _full_run(
+    db: Session,
+    parcel_id: uuid.UUID,
+    status: str,
+    hours_ago: float,
+    *,
+    reached_a_worker: bool = True,
+) -> uuid.UUID:
+    """A full run created ``hours_ago``, with a task row if a worker took it."""
+    from app.models.parcels import TimelineRequest, TimelineRequestTask
+
+    stamp = datetime.now(UTC) - timedelta(hours=hours_ago)
+    run = TimelineRequest(
+        id=uuid.uuid4(), parcel_id=parcel_id, status=status, created_at=stamp, updated_at=stamp
+    )
+    db.add(run)
+    if reached_a_worker:
+        db.add(
+            TimelineRequestTask(
+                id=uuid.uuid4(),
+                timeline_request_id=run.id,
+                source="landsat",
+                status="failed" if status == "failed" else "complete",
+                items_found=0,
+            )
+        )
+    db.commit()
+    return run.id
+
+
+def _parcel_with_failed_runs(db: Session, *hours_ago: float) -> tuple[uuid.UUID, list[uuid.UUID]]:
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Failed Run Rd")
+    return parcel_id, [_full_run(db, parcel_id, "failed", hours) for hours in hours_ago]
+
+
+def _run_count(db: Session, parcel_id: uuid.UUID) -> int:
+    return int(
+        db.execute(
+            text("SELECT COUNT(*) FROM timeline_requests WHERE parcel_id = :p"),
+            {"p": parcel_id.hex},
+        ).scalar_one()
+    )
+
+
+def test_a_failed_full_run_inside_the_cooldown_is_answered_and_nothing_starts(
+    db: Session,
+) -> None:
+    """Delete-the-fix: the ``retry.held`` return in ``get_or_create_timeline_request``.
+
+    Before it, every visit to this parcel started a full run.
+    """
+    from app.services.imagery import get_or_create_timeline_request
+
+    parcel_id, (failed_id,) = _parcel_with_failed_runs(db, 1)
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert (request.id, created) == (failed_id, False)
+    assert request.status == "failed"
+    assert _run_count(db, parcel_id) == 1
+
+
+def test_a_failed_full_run_past_the_cooldown_is_replaced(db: Session) -> None:
+    from app.services.imagery import get_or_create_timeline_request
+
+    parcel_id, (failed_id,) = _parcel_with_failed_runs(db, 7)
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert created is True
+    assert request.id != failed_id
+    assert request.status == "queued"
+
+
+def test_three_failed_full_runs_in_a_row_stop_the_parcel(db: Session) -> None:
+    """Each was past its cooldown when the next was made, and so is the last.
+
+    Delete-the-fix: drop the limit in ``failed_run_retry`` and the fourth
+    run starts, and a fifth six hours later, for ever.
+    """
+    from app.services.imagery import failed_run_retry, get_or_create_timeline_request
+
+    parcel_id, runs = _parcel_with_failed_runs(db, 30, 20, 10)
+
+    request, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert (request.id, created) == (runs[-1], False)
+    assert _run_count(db, parcel_id) == 3
+    retry = failed_run_retry(db, parcel_id)
+    assert retry is not None
+    assert (retry.failures, retry.exhausted, retry.retry_at) == (3, True, None)
+
+
+def test_two_failed_full_runs_are_not_yet_the_limit(db: Session) -> None:
+    from app.services.imagery import get_or_create_timeline_request
+
+    parcel_id, _ = _parcel_with_failed_runs(db, 20, 10)
+
+    _, created = get_or_create_timeline_request(db, parcel_id)
+
+    assert created is True
+
+
+def test_a_run_that_succeeds_resets_the_count(db: Session) -> None:
+    """Two failures, a run that finished, one more failure: one in a row."""
+    from app.services.imagery import failed_run_retry
+
+    parcel_id, _ = _parcel_with_failed_runs(db, 40, 30)
+    _full_run(db, parcel_id, "partial", 20)
+    newest = _full_run(db, parcel_id, "failed", 10)
+
+    retry = failed_run_retry(db, parcel_id)
+
+    assert retry is not None
+    assert (retry.latest.id, retry.failures, retry.exhausted) == (newest, 1, False)
+    assert not retry.held(datetime.now(UTC))
+
+
+def test_a_parcel_whose_newest_run_finished_has_no_failed_run_to_wait_on(db: Session) -> None:
+    from app.services.imagery import failed_run_retry
+
+    parcel_id, _ = _parcel_with_failed_runs(db, 30, 20, 10)
+    _full_run(db, parcel_id, "complete", 1)
+
+    assert failed_run_retry(db, parcel_id) is None
+
+
+def test_a_failed_run_that_never_reached_a_worker_counts_for_nothing(db: Session) -> None:
+    """A job the broker refused, or one no worker picked up: no task rows.
+
+    Three of them a minute ago are neither a cooldown nor the limit, so a
+    visit after a worker outage gets its page (DS-1).
+
+    Delete-the-fix: drop the ``| started`` condition and this parcel is
+    stopped for good.
+    """
+    from app.services.imagery import failed_run_retry, get_or_create_timeline_request
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Never Ran Rd")
+    for _ in range(3):
+        _full_run(db, parcel_id, "failed", 0.02, reached_a_worker=False)
+
+    assert failed_run_retry(db, parcel_id) is None
+    _, created = get_or_create_timeline_request(db, parcel_id)
+    assert created is True
+
+
+def test_a_scoped_run_that_failed_is_not_a_failed_full_run(db: Session) -> None:
+    from app.models.parcels import TimelineRequest
+    from app.services.imagery import failed_run_retry
+
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Scoped Rd")
+    with db.no_autoflush:
+        _strand(db, parcel_id, ["landsat"], status="queued", age_hours=1)
+    db.execute(text("UPDATE timeline_requests SET status = 'failed'"))
+    db.commit()
+    assert db.query(TimelineRequest).filter_by(parcel_id=parcel_id).count() == 1
+
+    assert failed_run_retry(db, parcel_id) is None
+
+
+def test_the_requeue_script_can_still_start_a_parcel_stopped_at_the_limit(db: Session) -> None:
+    """``requeue_parcels.py`` creates its run with this function, which does
+    not pass through the limit. When that run succeeds the parcel is served
+    again. Fails if the limit is ever moved into ``_create_queued_request``.
+    """
+    from app.services.imagery import (
+        create_queued_request_waiting,
+        get_or_create_timeline_request,
+        update_timeline_request_status,
+    )
+
+    parcel_id, _ = _parcel_with_failed_runs(db, 30, 20, 10)
+
+    started, created = create_queued_request_waiting(
+        db, parcel_id, deadline=time.monotonic() + 1, origin="heal"
+    )
+
+    assert created is True
+    assert started.status == "queued"
+    update_timeline_request_status(db, started, "complete")
+    request, created = get_or_create_timeline_request(db, parcel_id)
+    assert (request.id, created) == (started.id, False)
+
+
+@pytest.mark.parametrize(
+    ("hours_ago", "exhausted", "has_time"),
+    [((7,), False, False), ((1,), False, True), ((30, 20, 10), True, False)],
+    ids=["a visit tries now", "a visit tries after the cooldown", "no visit tries"],
+)
+def test_the_status_answer_says_what_a_visit_will_do_about_a_failed_run(
+    client: TestClient,
+    db: Session,
+    hours_ago: tuple[float, ...],
+    exhausted: bool,
+    has_time: bool,
+) -> None:
+    """Delete-the-fix: drop the two fields from the answer and all three are null,
+    which is what an API from before the limit sends."""
+    from app.config import get_settings
+
+    parcel_id, runs = _parcel_with_failed_runs(db, *hours_ago)
+
+    body = client.get(f"/api/v1/timeline-requests/{runs[-1]}").json()
+
+    assert body["status"] == "failed"
+    assert body["retries_exhausted"] is exhausted
+    assert (body["retry_at"] is not None) is has_time
+    if has_time:
+        retry_at = datetime.fromisoformat(body["retry_at"])
+        expected = datetime.now(UTC) + timedelta(hours=get_settings().backfill_cooldown_hours - 1)
+        assert abs((retry_at - expected).total_seconds()) < 60
+
+
+def test_the_status_answer_has_no_retry_fields_for_a_run_that_did_not_fail(
+    client: TestClient, db: Session
+) -> None:
+    parcel_id = uuid.uuid4()
+    _insert_parcel(db, parcel_id, "Fine Rd")
+    run_id = _full_run(db, parcel_id, "complete", 1)
+
+    body = client.get(f"/api/v1/timeline-requests/{run_id}").json()
+
+    assert (body["retry_at"], body["retries_exhausted"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "hours_ago", [(1,), (30, 20, 10)], ids=["inside the cooldown", "at the limit"]
+)
+def test_the_trigger_answers_with_the_failed_run_and_starts_nothing(
+    client: TestClient, db: Session, hours_ago: tuple[float, ...]
+) -> None:
+    """Not a full run, and not a scoped backfill on top of the failed one."""
+    from app.services import imagery
+
+    parcel_id, runs = _parcel_with_failed_runs(db, *hours_ago)
+
+    with patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch:
+        resp = client.post(f"/api/v1/parcels/{parcel_id}/timeline")
+
+    assert resp.status_code == 202
+    assert resp.json() == {"timeline_request_id": str(runs[-1]), "refresh_request_id": None}
+    dispatch.assert_not_called()
+    assert _run_count(db, parcel_id) == len(runs)
+
+
+def test_the_trigger_starts_a_run_once_the_cooldown_is_over(
+    client: TestClient, db: Session
+) -> None:
+    from app.services import imagery
+
+    parcel_id, (failed_id,) = _parcel_with_failed_runs(db, 7)
+
+    with patch.object(imagery, "dispatch_timeline_task", return_value=True) as dispatch:
+        resp = client.post(f"/api/v1/parcels/{parcel_id}/timeline")
+
+    assert resp.json()["timeline_request_id"] != str(failed_id)
+    dispatch.assert_called_once()
+
+
+def test_the_held_list_names_stopped_and_cooling_parcels_and_no_others(db: Session) -> None:
+    """What ``ledger_gaps.py --stopped-runs`` prints."""
+    from app.services.imagery import held_failed_runs
+
+    stopped, _ = _parcel_with_failed_runs(db, 30, 20, 10)
+    cooling, _ = _parcel_with_failed_runs(db, 1)
+    _parcel_with_failed_runs(db, 7)  # a visit starts this one
+    served, _ = _parcel_with_failed_runs(db, 3)
+    _full_run(db, served, "complete", 50)  # an older finished run is what a visit gets
+
+    held = {retry.latest.parcel_id: retry.exhausted for retry in held_failed_runs(db)}
+
+    assert held == {stopped: True, cooling: False}

@@ -24,6 +24,11 @@ Usage (read-only, safe against production):
     docker compose exec api python scripts/ledger_gaps.py
     docker compose exec api python scripts/ledger_gaps.py --source landsat --outcome failed
     docker compose exec api python scripts/ledger_gaps.py --parcel <uuid> --all
+    docker compose exec api python scripts/ledger_gaps.py --stopped-runs
+
+``--stopped-runs`` is a different list, not from the ledger: the parcels
+whose full runs keep failing, which a visit now answers with the failed run
+and starts nothing for (RT-3). It prints that list and nothing else.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from sqlalchemy import text
 from app.config import get_settings
 from app.db import SessionLocal
 from app.logging_config import configure_script_logging
+from app.services import imagery as imagery_service
 from app.services import ledger as ledger_service
 
 # The latest-outcome query itself lives in ``app/services/ledger.py`` so this
@@ -215,6 +221,39 @@ def _print_summary(rows: list[LedgerRow]) -> None:
         print(f"  {src:<18} {out:<14} {by_source_outcome[(src, out)]}")
 
 
+def _print_stopped_runs() -> None:
+    """Parcels a visit starts nothing for, because their full runs keep failing."""
+    with SessionLocal() as db:
+        held = imagery_service.held_failed_runs(db)
+        lines = [
+            (
+                retry.exhausted,
+                f"  {retry.latest.parcel_id}  failed {retry.failures} in a row  "
+                f"newest {retry.latest.id} at {retry.latest.created_at:%Y-%m-%d %H:%M}Z"
+                + (
+                    ""
+                    if retry.retry_at is None
+                    else f"  retry from {retry.retry_at:%Y-%m-%d %H:%M}Z"
+                )
+                + f"  {retry.latest.error_message or ''}",
+            )
+            for retry in held
+        ]
+
+    stopped = [line for exhausted, line in lines if exhausted]
+    cooling = [line for exhausted, line in lines if not exhausted]
+    limit = ledger_service.FAILED_RETRY_LIMIT
+    print(f"\nStopped at the limit ({limit} failed full runs in a row): {len(stopped)} parcel(s).")
+    print("\n".join(stopped) if stopped else "  none")
+    if stopped:
+        print(
+            "  No visit starts these. To start one:"
+            " python scripts/requeue_parcels.py --require-sha <sha> <parcel id>"
+        )
+    print(f"\nWaiting out the cooldown before a visit tries again: {len(cooling)} parcel(s).")
+    print("\n".join(cooling) if cooling else "  none")
+
+
 def main() -> None:
     configure_script_logging()
 
@@ -228,9 +267,17 @@ def main() -> None:
         help="List every row, not only the actionable (failed / indeterminate) ones",
     )
     parser.add_argument("--limit", type=int, default=None, help="Print at most N rows")
+    parser.add_argument(
+        "--stopped-runs",
+        action="store_true",
+        help="List the parcels whose full runs keep failing and print nothing else",
+    )
     args = parser.parse_args()
 
     print(f"Current deployed SHA (this process): {get_settings().git_sha}")
+    if args.stopped_runs:
+        _print_stopped_runs()
+        return
 
     rows = _fetch(args.source, args.parcel, args.outcome)
 

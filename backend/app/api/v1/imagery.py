@@ -124,6 +124,7 @@ def get_timeline_request(
         raise HTTPException(status_code=404, detail=f"Timeline request {request_id} not found")
 
     tasks = [TimelineRequestTaskResponse.model_validate(t) for t in request.tasks]
+    retry_at, retries_exhausted = imagery_service.retry_outlook(db, request)
     return TimelineRequestResponse(
         id=request.id,
         parcel_id=request.parcel_id,
@@ -132,6 +133,8 @@ def get_timeline_request(
         completed_at=request.completed_at,
         error_message=request.error_message,
         tasks=tasks,
+        retry_at=retry_at,
+        retries_exhausted=retries_exhausted,
     )
 
 

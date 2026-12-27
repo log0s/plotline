@@ -364,6 +364,119 @@ def create_queued_request_waiting(
                 raise
 
 
+@dataclass(frozen=True)
+class FailedRunRetry:
+    """What a visit does about a parcel whose newest full run failed (RT-3)."""
+
+    latest: TimelineRequest
+    failures: int
+    # When a visit next starts a run. None once the limit is reached: then
+    # nothing that runs by itself starts one.
+    retry_at: datetime | None
+
+    @property
+    def exhausted(self) -> bool:
+        return self.retry_at is None
+
+    def held(self, now: datetime) -> bool:
+        return self.retry_at is None or self.retry_at > now
+
+
+def failed_run_retry(db: Session, parcel_id: uuid.UUID) -> FailedRunRetry | None:
+    """The parcel's failed full runs in a row, and when a visit may try again.
+
+    The limit a failed source has, for a whole run (RT-3): after
+    ``FAILED_RETRY_LIMIT`` failures in a row nothing starts another by
+    itself, and before that each waits out ``backfill_cooldown_hours``,
+    measured from when the failed run was created, as a source's cooldown
+    is. Any run that did not fail ends the count, so a run that succeeds
+    resets it. None when the newest run that counts did not fail.
+
+    **A failed run that never reached a worker counts for nothing**: no task
+    rows, which is a job the broker refused, or one no worker picked up. It
+    asked nothing of any upstream, and replacing it at once is what gets a
+    visitor their page after a worker outage (DS-1). ASSUMPTION: the worker
+    writes a run's task rows before its first upstream request, in
+    ``_run_timeline_inner``. A run stranded after that point does count: a
+    parcel that kills its worker is the case a limit is for.
+
+    ``requeue_parcels.py`` does not come through here, so an operator can
+    always start a stopped parcel; if that run succeeds the count is over.
+    """
+    from app.services import ledger as ledger_service
+
+    started = (
+        select(TimelineRequestTask.id)
+        .where(TimelineRequestTask.timeline_request_id == TimelineRequest.id)
+        .exists()
+    )
+    runs = db.execute(
+        select(TimelineRequest)
+        .where(TimelineRequest.parcel_id == parcel_id)
+        .where(full_scope_clause(db))
+        .where((TimelineRequest.status != "failed") | started)
+        .order_by(TimelineRequest.created_at.desc())
+        .limit(ledger_service.FAILED_RETRY_LIMIT)
+    ).scalars()
+
+    failed: list[TimelineRequest] = []
+    for run in runs:
+        if run.status != "failed":
+            break
+        failed.append(run)
+    if not failed:
+        return None
+
+    latest = failed[0]
+    if len(failed) >= ledger_service.FAILED_RETRY_LIMIT:
+        return FailedRunRetry(latest, len(failed), None)
+    cooldown = timedelta(hours=get_settings().backfill_cooldown_hours)
+    return FailedRunRetry(latest, len(failed), as_utc(latest.created_at) + cooldown)
+
+
+def held_failed_runs(db: Session) -> list[FailedRunRetry]:
+    """Every parcel a visit answers with a failed run and starts nothing for.
+
+    Read-only: what ``scripts/ledger_gaps.py --stopped-runs`` lists. A parcel
+    at the limit stays here until an operator's run succeeds; one inside the
+    cooldown leaves by itself.
+    """
+    parcel_ids = db.execute(
+        select(TimelineRequest.parcel_id)
+        .where(TimelineRequest.status == "failed")
+        .where(TimelineRequest.parcel_id.is_not(None))
+        .where(full_scope_clause(db))
+        .distinct()
+    ).scalars()
+
+    now = datetime.now(UTC)
+    held: list[FailedRunRetry] = []
+    for parcel_id in parcel_ids:
+        if _find_reusable_request(db, parcel_id) is not None:
+            continue
+        retry = failed_run_retry(db, parcel_id)
+        if retry is not None and retry.held(now):
+            held.append(retry)
+    return sorted(held, key=lambda r: as_utc(r.latest.created_at))
+
+
+def retry_outlook(db: Session, request: TimelineRequest) -> tuple[datetime | None, bool | None]:
+    """For a failed full run: (when a visit will try again, whether none will).
+
+    What the page needs to say something true under "Timeline failed". Both
+    are None for a run that did not fail, and for a scoped run, which no
+    page follows. ``(None, False)`` is "a visit tries again now".
+    """
+    if request.status != "failed" or request.parcel_id is None:
+        return None, None
+    if len(request.sources or ()) != len(FULL_SCOPE):
+        return None, None
+    retry = failed_run_retry(db, request.parcel_id)
+    if retry is None or not retry.held(datetime.now(UTC)):
+        return None, False
+    return retry.retry_at, retry.exhausted
+
+
 def get_or_create_timeline_request(
     db: Session,
     parcel_id: uuid.UUID,
@@ -374,6 +487,10 @@ def get_or_create_timeline_request(
     don't spawn duplicate pipelines, and a 'complete' one so a second visit
     is instant. An in-flight request untouched for longer than the task's
     hard time limit is considered lost: it's marked failed and replaced.
+
+    A parcel whose full runs keep failing is not given a new one at every
+    visit (RT-3): inside the cooldown, or at the limit, the failed run is
+    returned as it is and nothing starts. See ``failed_run_retry``.
     """
     existing = _find_reusable_request(db, parcel_id)
 
@@ -393,6 +510,19 @@ def get_or_create_timeline_request(
             },
         )
         return existing, False
+
+    retry = failed_run_retry(db, parcel_id)
+    if retry is not None and retry.held(datetime.now(UTC)):
+        logger.info(
+            "Failed full run is not replaced",
+            extra={
+                "parcel_id": str(parcel_id),
+                "request_id": str(retry.latest.id),
+                "failures_in_a_row": retry.failures,
+                "retry_at": retry.retry_at.isoformat() if retry.retry_at else None,
+            },
+        )
+        return retry.latest, False
 
     return _create_queued_request(db, parcel_id)
 

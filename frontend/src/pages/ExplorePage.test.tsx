@@ -354,6 +354,85 @@ describe("a first run that failed (NV-28)", () => {
   });
 });
 
+// STATUS.md RT-3. A parcel whose full runs keep failing is not given a new
+// one at every visit: inside the cooldown, or at the limit, the search and
+// the trigger answer with the failed run. "Refresh the page to try again" is
+// then not true, and the page says what is. An API older than the limit
+// sends neither field and does retry, which is the NV-28 case above.
+describe("a failed run that a refresh may not retry (RT-3)", () => {
+  const AGAIN = "Refresh the page to try again.";
+
+  /** The trigger answers with the failed run, as it does for a held parcel. */
+  async function openOnHeldRun(
+    retry: Pick<ReturnType<typeof run>, "retry_at" | "retries_exhausted">,
+  ): Promise<HTMLElement> {
+    stubFinishedParcel(api, { snapshots: [] });
+    api.on(
+      "POST",
+      TRIGGER,
+      json({ timeline_request_id: RUN, refresh_request_id: null }),
+    );
+    api.on("GET", status(RUN), json(run(RUN, "failed", retry)));
+
+    openApp([fromSearch({ timelineRequestId: RUN })]);
+    await screen.findByRole("region", { name: "Timeline" });
+    await pass(5000);
+
+    // Asked once, answered with the same failed run, and nothing loops.
+    expect(api.sent("POST", TRIGGER)).toHaveLength(1);
+    return alertSaying("We couldn't build the timeline");
+  }
+
+  it("says when a refresh will try again, inside the cooldown", async () => {
+    const retryAt = new Date(Date.now() + 5 * 60 * 60 * 1000);
+
+    const alert = await openOnHeldRun({
+      retry_at: retryAt.toISOString(),
+      retries_exhausted: false,
+    });
+
+    const when = retryAt.toLocaleString(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(alert).toHaveTextContent(
+      `Refreshing will not try again yet. A refresh after ${when} will.`,
+    );
+    expect(alert).not.toHaveTextContent(AGAIN);
+  });
+
+  it("says no refresh will try again, at the limit", async () => {
+    const alert = await openOnHeldRun({
+      retry_at: null,
+      retries_exhausted: true,
+    });
+
+    expect(alert).toHaveTextContent(
+      "This has failed several times in a row, so refreshing will not try again.",
+    );
+    expect(alert).not.toHaveTextContent(AGAIN);
+  });
+
+  it("says to refresh when the cooldown is already over", async () => {
+    const alert = await openOnHeldRun({
+      retry_at: new Date(Date.now() - 60 * 1000).toISOString(),
+      retries_exhausted: false,
+    });
+
+    expect(alert).toHaveTextContent(AGAIN);
+  });
+
+  it("says to refresh when the API says a visit tries now", async () => {
+    const alert = await openOnHeldRun({
+      retry_at: null,
+      retries_exhausted: false,
+    });
+
+    expect(alert).toHaveTextContent(AGAIN);
+  });
+});
+
 // STATUS.md RT-1. The search and the trigger answer with the parcel's
 // finished run, so the page shows everything that run serves and stops
 // looking. A backfill or a heal running above it then lands rows no open

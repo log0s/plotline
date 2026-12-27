@@ -75,11 +75,12 @@ export default function ExplorePage() {
   );
 
   // History state survives a reload, so a page can arrive holding the id of
-  // a run that has already failed. The search and the trigger never answer
-  // with a failed run, so one that is failed the first time this page sees
-  // it is that old id. The page drops it and asks for a run of its own,
-  // which is what makes "Refresh the page to try again" true (NV-28). A run
-  // that fails while the page watches is kept: that is the failure to show.
+  // a run that has already failed. The page drops it and asks the trigger,
+  // which is what makes "Refresh the page to try again" true (NV-28). The
+  // trigger starts a run, or answers with the failed one when the parcel is
+  // waiting out its failures (RT-3); a run the trigger named is kept, and
+  // the timeline then says when a refresh will try again. A run that fails
+  // while the page watches is kept too: that is the failure to show.
   const arrivedOnFailedRun =
     triggeredRequestId == null &&
     timelineRequestQuery.data?.status === "failed" &&

@@ -1495,3 +1495,47 @@ async def test_zip_at_point_without_its_layer_is_an_outage_not_no_zip() -> None:
     default layers (read 2026-12-26). That is not "no ZIP here"."""
     with pytest.raises(GeocoderUnavailableError):
         await _zip_at_point_with({"States": [{"BASENAME": "Maryland"}]})
+
+
+def test_a_search_for_a_parcel_whose_run_failed_starts_nothing_inside_the_cooldown(
+    client: TestClient,
+) -> None:
+    """RT-3 at the search. The service answers a held parcel with its failed
+    run and ``is_new`` false; the route then dispatches nothing and names no
+    second run. The real backfill functions run: a failed run has nothing
+    finished to backfill.
+    """
+    from app.services import imagery
+
+    mock_parcel, _ = make_mock_parcel(is_new=False)
+    failed_run = _mock_timeline_request()
+    failed_run.status = "failed"
+
+    with (
+        patch(
+            "app.api.v1.geocode.geocoder_service.geocode_address",
+            new_callable=AsyncMock,
+            return_value=SAMPLE_GEOCODE_RESULT,
+        ),
+        patch(
+            "app.api.v1.geocode.parcels_service.get_or_create_parcel",
+            return_value=(mock_parcel, False),
+        ),
+        patch(
+            "app.api.v1.geocode.imagery_service.get_or_create_timeline_request",
+            return_value=(failed_run, False),
+        ),
+        patch.object(imagery, "dispatch_timeline_task") as dispatch,
+        patch.object(imagery, "maybe_refetch_for_backfill") as backfill,
+    ):
+        response = client.post(
+            "/api/v1/geocode",
+            json={"address": "1600 Pennsylvania Ave NW, Washington DC"},
+        )
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["timeline_request_id"] == str(failed_run.id)
+    assert body["refresh_request_id"] is None
+    dispatch.assert_not_called()
+    backfill.assert_not_called()

@@ -124,6 +124,11 @@ export interface TimelineRequest {
   created_at: string;
   completed_at: string | null;
   error_message: string | null;
+  // For a failed run, what a new visit will do (STATUS.md RT-3). Optional:
+  // an API older than the fields does not send them, and that API starts a
+  // new run at every visit.
+  retry_at?: string | null;
+  retries_exhausted?: boolean | null;
 }
 
 export interface ImageryListResponse {
