@@ -12,6 +12,13 @@ which 3 answered and 2 were 504s.
 Items: UA-2 (the matcher), the 4 stored rows, TNM's faulty 200 (TA-7), a
 read on the 3 removed topo cards (TA-1), and the steps for after the deploy.
 
+**Later (2026-12-27, after the deploy).** Merged and deployed as `c8a5143`.
+Under the owner's one-time authorization both steps of "After the deploy"
+are run: the dry run printed 4 failing rows on `64a47cd8` and the delete
+removed 4; `1dc74627`'s topo requeue completed with 10 cards to 8, as
+expected below. The record is `WRITES.md` beside this file, "Batch 7c".
+Nothing else in this report was changed.
+
 ## Read this first
 
 1. **UA-2 is fixed in the code.** A record whose street type the parcel's

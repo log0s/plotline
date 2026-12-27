@@ -341,10 +341,125 @@ counted: they have nothing to be wrong.
 2. **UA-2:** the matcher fix, then a delete of the 4 rows.
 3. **UA-3:** what the card should say so that two permits read as two.
 
+*Later (2026-12-27): points 1 and 2 are done, under "Batch 7c" below. UA-3
+is still open.*
+
+## Batch 7c: the delete and the last topo requeue
+
+Later the same day, under a second one-time authorization from the owner,
+for the two steps of `STREET-TYPE.md` as written at `c8a5143`, and nothing
+else in production. The authorization was the owner's OK for the delete.
+
+| # | Step | When (UTC) | Dry run before | Actual | State |
+|---|---|---|---|---|---|
+| 0 | Deploy read | 07:21:55Z | n/a | the API and both worker machines on `c8a5143` | passed |
+| A | Delete UA-2's rows | 07:22:38Z | `TOTAL: 4 of 2089 stored row(s) fail the matcher.`, all `nyc_permits`, all on `64a47cd8` | `Deleted 4 row(s).` Exit-code file: `0` | **done** |
+| B | Topo requeue, `1dc74627` | 07:33:52Z | `Re-queuing 1 parcel(s).`, one `would re-queue` line, `[usgs_topo]` | 1 queued; task `complete` | **done** |
+
+No count differed from its dry run or from the report. No command exited
+non-zero. No task ended failed.
+
+### The deploy
+
+The owner's record: deploy #182 (run `52073750834`) green in 2m 46s. test,
+deploy-api and deploy-worker passed; test-frontend and deploy-titiler were
+skipped. API health reads `c8a5143`, built 2026-12-27T07:16:42Z.
+
+Read by the owner's reviewer at 07:18Z, before the steps: 90 `nyc_permits`
+rows on `64a47cd8`, and 10 `usgs_topo` cards on `1dc74627`.
+
+The session's own read, 07:21:55Z: `origin/main` is `c8a5143`;
+`fly image show` gives `GH_SHA=c8a5143…` on worker machines
+`857274c1e0ee68` and `e7845415f57728` and on the API. Every command ran on
+`857274c1e0ee68`.
+
+### Step A: the delete
+
+Dry run, 07:22:01Z, with the matcher in image `c8a5143`:
+
+```
+By county (failing / stored):
+  Denver, 08: 0 / 169
+  District of Columbia, 11: 0 / 203
+  New York, 36: 4 / 1715
+  Santa Clara, 06: 0 / 2
+
+By source (failing):
+  nyc_permits: 4
+
+By parcel (failing / stored), with the addresses that failed:
+  64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1  …  [New York, 36]: 4 / 90
+         4 x nyc_permits  …
+
+TOTAL: 4 of 2089 stored row(s) fail the matcher.
+```
+
+The two addresses the script prints are left out here. Every count is the
+one `STREET-TYPE.md` said to expect.
+
+Delete, 07:22:38Z, `--delete --expect 4`, its log and exit code kept on the
+machine: the same report, then `Deleted 4 row(s).` Exit code `0`.
+
+Second dry run, 07:22:45Z: `New York, 36: 0 / 1711`, nothing under "By
+source" or "By parcel", `TOTAL: 0 of 2085 stored row(s) fail the matcher.`
+
+Read after, 07:22:51Z: `64a47cd8` holds 86 `nyc_permits` rows, of one
+building and one street name.
+
+**Not corrected, and not authorized:** the item count on `64a47cd8`'s
+finished property task row still reads 90. A property requeue of the parcel
+corrects it.
+
+### Step B: the topo requeue for `1dc74627`
+
+**TNM was probed first, and was degraded.** Six small public GETs, one made
+box over central Denver, `max=5`:
+
+| Time | Answer |
+|---|---|
+| 07:22:59Z | 504 after 29 s |
+| 07:23:33Z | 200, whole, in 1.0 s |
+| 07:27:20Z | 200, whole, after 11 s |
+| 07:27:38Z | 504 after 29 s |
+| 07:33:22Z | 200, whole, in 0.5 s |
+| 07:33:28Z | 200, whole, in 1.0 s |
+
+The requeue was held until two probes in a row answered in about a second.
+
+Before, 07:23:42Z: the latest topo task `failed` ("TNM answered 200 with no
+item list", the run of 06:23Z), latest whole-source row `failed` / `other`,
+10 cards, 2 of them wrong (1980s at 1,308 m, 1990s at 1,654 m), 0 runs in
+flight.
+
+Dry run, 07:33:40Z: `Deploy gate passed`, `Re-queuing 1 parcel(s).`, one
+`would re-queue` line, `[usgs_topo]`.
+
+Run, launched 07:33:52Z, detached, exit code `0`,
+`queued 1 timeline request(s), skipped 0.` The run went from 07:33:56Z to
+07:34:01Z.
+
+| | Before | After (07:34:16Z) |
+|---|---|---|
+| Task | `failed` | **`complete`** |
+| Latest whole-source row | `failed` / `other` | **`ok`** |
+| Cards | 10 | **8** |
+| Wrong cards | 2 | 0 |
+
+The 1980s and 1990s are `suppressed` / `topo_no_point_coverage` and their
+cards are removed. The 8 cards from the 1890s to the 1970s are the sheets
+the parcel held before. This is what the read of its whole answer at 06:59Z
+said it would be.
+
+**The fleet, 07:34:16Z:** 1,052 topo cards, 0 whose sheet does not cover its
+parcel, 0 runs in flight. All 5 wrong cards counted on 2026-12-26 are gone;
+none was replaced.
+
 ## Checks
 
 - No `--write`, requeue or `UPDATE` ran except steps 1, 2 and 3 above.
 - Upstream: 7 public GETs to TNM, listed under step 3. No other.
+- Batch 7c: one delete and one requeue, both above. Upstream: 6 public GETs
+  to TNM, listed under step B.
 - Every read was a `SELECT` in a transaction opened with
   `SET TRANSACTION READ ONLY` and rolled back.
 - No address is in this file: ids, counts and times only.
