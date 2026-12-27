@@ -12,6 +12,8 @@ from typing import Any, cast
 
 import httpx
 
+from app.services.open_data import get_with_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,7 +46,9 @@ async def query_ckan_datastore(
         List of row dicts from the CKAN response.
 
     Raises:
-        CKANError: On HTTP errors or unexpected responses.
+        CKANError: On HTTP errors or unexpected responses. A transient
+            failure is asked again within ``timeout`` first (``open_data``);
+            any other 4xx is the portal's answer and raises at once.
     """
     url = f"https://{domain}/api/3/action/datastore_search"
     params: dict[str, str | int] = {
@@ -64,7 +68,7 @@ async def query_ckan_datastore(
 
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         try:
-            resp = await client.get(url, params=params)
+            resp = await get_with_retry(client, url, params=params, budget_s=timeout)
         except httpx.TimeoutException as exc:
             raise CKANError(f"Timeout querying {domain}/{resource_id}") from exc
         except httpx.RequestError as exc:

@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from app.services.open_data import get_with_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,7 +46,9 @@ async def query_socrata(
         List of row dicts from the Socrata response.
 
     Raises:
-        SocrataError: On HTTP errors or unexpected responses.
+        SocrataError: On HTTP errors or unexpected responses. A transient
+            failure is asked again within ``timeout`` first (``open_data``);
+            any other 4xx is the portal's answer and raises at once.
     """
     url = f"https://{domain}/resource/{resource_id}.json"
     params: dict[str, str | int] = {"$limit": limit}
@@ -64,7 +68,9 @@ async def query_socrata(
 
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         try:
-            resp = await client.get(url, params=params, headers=headers)
+            resp = await get_with_retry(
+                client, url, params=params, headers=headers, budget_s=timeout
+            )
         except httpx.TimeoutException as exc:
             raise SocrataError(f"Timeout querying {domain}/{resource_id}") from exc
         except httpx.RequestError as exc:

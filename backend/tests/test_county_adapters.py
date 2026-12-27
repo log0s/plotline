@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.services.county_adapters import (
@@ -420,7 +422,7 @@ async def test_arcgis_retries_a_429_then_succeeds() -> None:
             new_callable=AsyncMock,
             side_effect=[_429_response(), good],
         ) as get,
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
     ):
         rows = await query_feature_service("https://example.com/FeatureServer/0")
 
@@ -432,11 +434,9 @@ async def test_arcgis_retries_a_429_then_succeeds() -> None:
 @pytest.mark.asyncio
 async def test_arcgis_caps_an_absurd_retry_after() -> None:
     """A portal free to ask for minutes cannot spend the query's whole budget."""
-    from app.services.arcgis import (
-        _RETRY_AFTER_CAP_S,
-        _RETRY_JITTER_FRACTION,
-        query_feature_service,
-    )
+    from app.services.arcgis import query_feature_service
+    from app.services.open_data import RETRY_AFTER_CAP_S as _RETRY_AFTER_CAP_S
+    from app.services.open_data import RETRY_JITTER_FRACTION as _RETRY_JITTER_FRACTION
 
     good = _json_200_response({"features": []})
 
@@ -446,7 +446,7 @@ async def test_arcgis_caps_an_absurd_retry_after() -> None:
             new_callable=AsyncMock,
             side_effect=[_429_response(retry_after="600"), good],
         ),
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
     ):
         await query_feature_service("https://example.com/FeatureServer/0")
 
@@ -462,7 +462,8 @@ async def test_arcgis_exhausted_429_raises_naming_the_status() -> None:
     generic non-200 branch below it still raises — but drop the retry and a
     single throttled request fails a query that one sleep would have served.
     """
-    from app.services.arcgis import _RETRY_ATTEMPTS, ArcGISError, query_feature_service
+    from app.services.arcgis import ArcGISError, query_feature_service
+    from app.services.open_data import RETRY_ATTEMPTS as _RETRY_ATTEMPTS
 
     with (
         patch(
@@ -470,7 +471,7 @@ async def test_arcgis_exhausted_429_raises_naming_the_status() -> None:
             new_callable=AsyncMock,
             return_value=_429_response(retry_after="1"),
         ) as get,
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock),
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
         pytest.raises(ArcGISError, match="429"),
     ):
         await query_feature_service("https://example.com/FeatureServer/0")
@@ -489,7 +490,7 @@ async def test_arcgis_429_does_not_outlive_the_query_budget() -> None:
             new_callable=AsyncMock,
             return_value=_429_response(retry_after="20"),
         ) as get,
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
         pytest.raises(ArcGISError, match="429"),
     ):
         await query_feature_service("https://example.com/FeatureServer/0", timeout=5.0)
@@ -516,7 +517,7 @@ async def test_exhausted_429_marks_the_property_query_failed_not_empty() -> None
             new_callable=AsyncMock,
             side_effect=[*[_429_response()] * 3, good],
         ),
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock),
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
     ):
         result = await adapter.fetch_permits("1437", "BANNOCK")
 
@@ -536,11 +537,181 @@ async def test_every_query_429_fails_the_property_task() -> None:
             new_callable=AsyncMock,
             return_value=_429_response(),
         ),
-        patch("app.services.arcgis.asyncio.sleep", new_callable=AsyncMock),
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
     ):
         result = await adapter.fetch_permits("100", "MAIN")
 
     assert result.all_queries_failed
+
+
+# ── TA-4: the three clients ask again after a transient failure ──────────────
+#
+# Socrata and CKAN asked once. One 503 from San Jose's CKAN, answered in
+# 0.4 s, was a failed query and a ``partial`` property task (CA-12). ArcGIS
+# asked again after a 429 and nothing else.
+
+
+def _status_response(status: int) -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = status
+    resp.text = f"status {status}"
+    resp.headers = {}
+    return resp
+
+
+_CKAN_OK = {"success": True, "result": {"records": [{"FOLDERNUMBER": "F-1"}]}}
+_ARCGIS_OK = {"features": [{"attributes": {"PERMIT_NUM": "1"}}]}
+
+
+async def _ask_socrata() -> object:
+    from app.services.socrata import query_socrata
+
+    return await query_socrata("data.cityofnewyork.us", "ipu4-2q9a")
+
+
+async def _ask_ckan() -> object:
+    from app.services.ckan import query_ckan_datastore
+
+    return await query_ckan_datastore("data.sanjoseca.gov", "some-resource-id")
+
+
+async def _ask_arcgis() -> object:
+    from app.services.arcgis import query_feature_service
+
+    return await query_feature_service("https://example.com/FeatureServer/0")
+
+
+_CLIENTS = [
+    pytest.param(_ask_socrata, [{"job__": "1"}], [{"job__": "1"}], id="socrata"),
+    pytest.param(_ask_ckan, _CKAN_OK, [{"FOLDERNUMBER": "F-1"}], id="ckan"),
+    pytest.param(_ask_arcgis, _ARCGIS_OK, [{"PERMIT_NUM": "1"}], id="arcgis"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+async def test_a_5xx_is_asked_again_and_the_answer_is_whole(
+    ask: Any, payload: object, rows: object, status: int
+) -> None:
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            side_effect=[_status_response(status), _json_200_response(payload)],
+        ) as get,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
+    ):
+        assert await ask() == rows
+
+    assert get.await_count == 2
+    assert sleep.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
+async def test_a_refused_connection_is_asked_again(ask: Any, payload: object, rows: object) -> None:
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            side_effect=[httpx.ConnectError("refused"), _json_200_response(payload)],
+        ) as get,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        assert await ask() == rows
+
+    assert get.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
+@pytest.mark.parametrize("status", [400, 403, 404])
+async def test_a_4xx_is_an_answer_and_is_not_asked_again(
+    ask: Any, payload: object, rows: object, status: int
+) -> None:
+    from app.services.county_adapters import QUERY_ERRORS
+
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            side_effect=[_status_response(status), _json_200_response(payload)],
+        ) as get,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        pytest.raises(QUERY_ERRORS, match=str(status)),
+    ):
+        await ask()
+
+    assert get.await_count == 1
+    assert sleep.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
+async def test_a_5xx_that_never_clears_is_a_failed_query_not_zero_rows(
+    ask: Any, payload: object, rows: object
+) -> None:
+    from app.services.county_adapters import QUERY_ERRORS
+    from app.services.open_data import RETRY_ATTEMPTS
+
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            return_value=_status_response(503),
+        ) as get,
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
+        pytest.raises(QUERY_ERRORS, match="503"),
+    ):
+        await ask()
+
+    assert get.await_count == RETRY_ATTEMPTS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
+async def test_a_request_that_used_the_whole_budget_is_not_asked_again(
+    ask: Any, payload: object, rows: object
+) -> None:
+    """A read timeout has already cost the query its 30 s."""
+    from app.services.county_adapters import QUERY_ERRORS
+
+    clock = iter([0.0, 31.0])
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            side_effect=[httpx.ReadTimeout("slow"), _json_200_response(payload)],
+        ) as get,
+        patch("app.services.open_data.time.monotonic", side_effect=lambda: next(clock)),
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        pytest.raises(QUERY_ERRORS, match="Timeout"),
+    ):
+        await ask()
+
+    assert get.await_count == 1
+    assert sleep.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_one_503_from_san_jose_is_not_a_failed_query() -> None:
+    """CA-12's shape: three resources, one answers 503 once."""
+    adapter = SantaClaraAdapter()
+    empty = _json_200_response({"success": True, "result": {"records": []}})
+
+    with (
+        patch(
+            "httpx.AsyncClient.get",
+            new_callable=AsyncMock,
+            side_effect=[_status_response(503), empty, empty, empty],
+        ),
+        patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        result = await adapter.fetch_permits("200", "SANTA CLARA")
+
+    assert result.queries_attempted == 3
+    assert result.queries_failed == 0
 
 
 @pytest.mark.asyncio
