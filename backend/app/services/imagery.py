@@ -463,7 +463,7 @@ def held_failed_runs(db: Session) -> list[FailedRunRetry]:
 def retry_outlook(db: Session, request: TimelineRequest) -> tuple[datetime | None, bool | None]:
     """For a failed full run: (when a visit will try again, whether none will).
 
-    What the page needs to say something true under "Timeline failed". Both
+    What the page needs to say something true in its failed-run alert. Both
     are None for a run that did not fail, and for a scoped run, which no
     page follows. ``(None, False)`` is "a visit tries again now".
     """
