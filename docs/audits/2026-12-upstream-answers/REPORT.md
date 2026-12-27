@@ -2,7 +2,8 @@
 
 2026-12-27 (UTC). Branch `batch-7b-upstream-answers`, cut from `main` at
 `ba3b784`. Eight commits: seven of code and the docs commit that adds this
-file. **Not merged, not pushed, not deployed.** Production runs `6a0e9b4` on
+file. *After the review: ten, see "Later" below.* **Not merged, not pushed,
+not deployed.** Production runs `6a0e9b4` on
 both worker machines and the API (`fly image show`, 04:04Z), and
 `origin/main` is `ba3b784`, an ancestor of this branch.
 
@@ -14,6 +15,14 @@ services. No requeue, no `UPDATE`, no script with a write flag.
 Items: RT-3, TA-1, TA-7, TA-4, NEW-3, the New York record ids (UA-1, CA-4),
 UR-S7, RT-8, RT-6.
 
+**Later (2026-12-27, after the owner's review at `5b972f5`).** The owner
+answered the five defaults, dated 2026-12-26: four stand and one, RT-3's
+stranded run, is overturned in part. That change is commit `f102416`. Step 2
+now takes five parcels. What changed is marked "After the review" where it
+sits: in item 1, the delete-the-fix table, step 2, "Decided by default" and
+"Checks run". Everything else is as it was written at `5b972f5`. Production
+still runs `6a0e9b4` (05:20Z).
+
 ## Read this first
 
 1. **Seven items are built, one is accepted with evidence, one is a report.**
@@ -22,15 +31,17 @@ UR-S7, RT-8, RT-6.
    (`GIT_SHA=dev`). `ruff`, `mypy`, `vitest`, `tsc`, `eslint`, `prettier` and
    the build are clean.
 2. **Four steps are yours after the deploy,** in this order: the New York
-   re-key (141 rows), the property requeue (4 parcels), the topo requeue
-   (10 parcels), and one read. They are under "Steps for you".
+   re-key (141 rows), the property requeue (5 parcels; 4 before the review),
+   the topo requeue (10 parcels), and one read. They are under "Steps for
+   you".
 3. **The re-key must run before any New York property run.** Otherwise that
    run stores every permit a second time beside its old-keyed copy. The
    script then deletes the old copy and says so, but the page shows doubles
    in between.
 4. **Five decisions were made by default and are yours to overturn.** They
    are listed under "Decided by default", each with what the other choice
-   would cost.
+   would cost. *After the review: four stand, and the second is overturned
+   in part and rebuilt.*
 5. **RT-6's premise is false for the fleet and true for the featured
    parcels.** 105 of 175 parcels hold a census row for 2000. None of the six
    featured parcels does. Nothing was built.
@@ -46,6 +57,8 @@ UR-S7, RT-8, RT-6.
 | `6c0868b` | UA-1: a New York permit is keyed by the permit; CA-4 accepted |
 | `29fd2e0` | TA-1, TA-7: the TNM search is paged; an empty answer is not absence |
 | `c5f47c0` | RT-3: a failed full run is limited as a failed source is |
+| `5b972f5` | this report, and the ledger rows' commits |
+| `f102416` | After the review. RT-3: a stranded run counts but waits out no cooldown |
 
 ## Per item
 
@@ -99,6 +112,36 @@ loop.
 **What a visitor sees.** Today, nothing: no parcel is held. After a run
 fails, a refresh inside six hours shows the same failure and when a refresh
 will try again, where it used to start a new run.
+
+**After the review (`f102416`): a stranded run counts and waits out
+nothing.** The owner's call: a run failed as stranded, by a visit's takeover
+or by the janitor, still counts toward the three, but the next visit starts
+a run at once, as DS-1 built, unless the three are used. A dead worker is
+our failure and not an upstream's, and the parcels it can hold are new
+addresses with nothing to show.
+
+- **How a stranded run is known.** By its `error_message`: one of two fixed
+  strings that only `_fail_stranded_request` (the takeover) and
+  `sweep_stranded_work` (the janitor) write. `imagery._was_stranded` reads
+  it, and the assumption is a comment there. No column was added.
+- **The rule.** Both kinds count together. The newest failure decides the
+  wait: stranded waits out nothing, any other failure waits six hours from
+  when its run was created. At three in a row of either kind, no visit
+  starts a run.
+- **The page is told what the search does.** `retry_outlook` and the search
+  read the same function. For a stranded run below the limit the status
+  answer is `retries_exhausted: false` with no `retry_at`, and the page says
+  "Refresh the page to try again."
+- **This session's reading, not the owner's words.** A run the worker ended
+  itself, "Task timed out" or every source failing, is not stranded: the
+  worker was alive to say so. It waits out the cooldown.
+- **Production (05:21Z).** No stored failed run carries either stranded
+  message. 2 carry "Task timed out", both from July, under later finished
+  runs.
+
+**What a visitor sees after the review.** A visitor whose address was being
+built when a worker died gets a new run on their next visit, as they do
+today. Only the third such death in a row stops the parcel.
 
 ### 2. TA-1: the TNM search is paged
 
@@ -329,13 +372,42 @@ and `:81` are unchanged. The claim is yours.
 | TA-7 | the failure for a parcel with cards | empty answer, parcel with cards | fails: recorded `indeterminate`, task complete |
 | TA-7 | the record for a parcel with no cards | empty answer, no cards | fails: recorded `absent` |
 | TA-7 | the empty-answer log | true empty is logged whole | fails |
-| RT-3 | the hold in `get_or_create_timeline_request` | cooldown, limit, trigger (2), takeover | 5 failed |
+| RT-3 | the hold in `get_or_create_timeline_request` | cooldown, limit, trigger (2), takeover | 5 failed. *After the review: 11, see below* |
 | RT-3 | the limit | limit, status answer, trigger, held list, listing | 5 failed |
-| RT-3 | the cooldown | cooldown, status answer, trigger, takeover, held list, listing | 6 failed |
+| RT-3 | the cooldown | cooldown, status answer, trigger, takeover, held list, listing | 6 failed. *After the review: 8, see below* |
 | RT-3 | "never reached a worker" | its test, and two older ones | 3 failed |
 | RT-3 | a finished run ends the count | 2 tests | 2 failed |
 | RT-3 | the two fields in the status answer | 3 cases | 3 failed |
 | RT-3 page | `retrySentence`, back to the fixed sentence | cooldown, limit | 2 failed |
+
+**After the review (`f102416`, run 05:19Z to 05:22Z).** The takeover test is
+back as it is on `main`, so it no longer fails in the two rows that name it.
+Those two rows were run again against the new tests.
+
+| Item | Removed | Tests | Result |
+|---|---|---|---|
+| RT-3, owner's call | the `_was_stranded` branch in `failed_run_retry` | the takeover test as on `main`; the janitor's run then a visit; a stranded run a minute old (2); sources then stranded; the held list | 6 failed |
+| RT-3, owner's call | stranded runs left out of the count (a line added, not removed) | three stranded in a row; the janitor's run then a visit; all six mixes; the held list | 9 failed |
+| RT-3, run again | the hold in `get_or_create_timeline_request` | the 4 from before, three stranded in a row, a run its sources failed (2), four mixes | 11 failed |
+| RT-3, run again | the cooldown | the 5 from before, a run its sources failed (2), stranded then sources | 8 failed |
+
+The four things the owner asked tests for, and the test that holds each:
+
+- A stranded run, then a visit starts a run:
+  `test_a_page_visit_takeover_fails_the_task_rows_too` (the takeover's own
+  write), `test_a_run_the_janitor_failed_is_replaced_by_the_next_visit` (the
+  janitor's own write) and
+  `test_a_stranded_run_a_minute_old_waits_out_no_cooldown`.
+- Three stranded in a row stop the parcel:
+  `test_three_stranded_runs_in_a_row_stop_the_parcel`. The visit takes over
+  the third and is answered with it.
+- A run its sources failed still waits out the cooldown:
+  `test_a_run_its_sources_failed_still_waits_out_the_cooldown`, for "sources"
+  and "timed out".
+- The two kinds mixed:
+  `test_the_two_kinds_mixed_count_together_and_the_newest_decides_the_wait`,
+  six mixes. Each reads the status answer first and runs the search second,
+  and the two must agree.
 
 Tests that pass either way hold a limit and not a fix: the 4xx and
 whole-budget retry tests, "an answer with no rows is whole", and the two
@@ -391,26 +463,43 @@ A second dry run afterwards prints `TOTAL: 0`.
 A `to delete` above 0 means a New York property run got in first. The number
 is then the count of second copies, and the total to pass is the one printed.
 
-### Step 2. Property requeue for the 4 capped New York answers
+### Step 2. Property requeue for the 5 New York parcels that hold permits
 
-Dry run. It prints `Re-queuing 4 parcel(s).` and four `would re-queue` lines,
+*After the review: five parcels, not four. `1074e64b` is added by the
+owner's call, so the permits its job-only ids collapsed are opened too.*
+
+Dry run. It prints `Re-queuing 5 parcel(s).` and five `would re-queue` lines,
 each `[property]`:
 
 ```sh
-fly ssh console -a plotline-worker -C "python scripts/requeue_parcels.py --sources property --require-sha <sha> --dry-run 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1 d9b1aab9-1081-4fa8-afc0-288c8497416f 9c35ceb0-e922-4971-87a4-1ae9aab7c8d9 e513188c-7de4-435e-994e-98621d88a81b"
+fly ssh console -a plotline-worker -C "python scripts/requeue_parcels.py --sources property --require-sha <sha> --dry-run 1074e64b-d8db-4e67-8bef-01bce0fbf61a 64a47cd8-0ff6-4250-b02a-70cb1fbe2ec1 d9b1aab9-1081-4fa8-afc0-288c8497416f 9c35ceb0-e922-4971-87a4-1ae9aab7c8d9 e513188c-7de4-435e-994e-98621d88a81b"
 ```
 
 Then the same command without `--dry-run`, or one parcel at a time as the
 last two requeues were run.
 
+Each parcel's latest property task, read at 05:20Z with 0 runs in flight on
+any of the five:
+
+| Parcel | Why | Rows returned | Rows matched | Permits stored |
+|---|---|---|---|---|
+| `1074e64b` | jobs collapsed | 82 | 11 | 7 |
+| `64a47cd8` | cut at 100, jobs collapsed | 100 | 55 | 34 |
+| `d9b1aab9` | cut at 100, jobs collapsed | 109 | 27 | 15 (and 2 sales) |
+| `9c35ceb0` | cut at 100, jobs collapsed | 106 | 100 | 37 |
+| `e513188c` | cut at 100, jobs collapsed | 551 | 65 | 48 |
+
+"Rows returned" is the sum of three queries, and only the permit query was
+cut.
+
 **To check afterwards:** each property task is `complete`, not `partial`,
 because the largest answer is 1,924 rows and the bound is 5,000.
 `64a47cd8` holds about 86 `nyc_permits` rows where it holds 34 (see 6a for
-what "about" rests on). The other three hold more than they did (15, 37,
-48). No parcel holds two rows for one permit.
-
-`1074e64b` is not in the list: its answer was 82 rows, under the cap. Add it
-if you want the permits its job-only ids collapsed.
+what "about" rests on). `d9b1aab9`, `9c35ceb0` and `e513188c` hold more than
+they did (15, 37, 48). `1074e64b` holds between 7 and 11: its answer was
+whole, 4 matched rows were not stored, and each of the 4 is either a
+separate permit, which is now stored, or a permit issued again, which is
+not. No parcel holds two rows for one permit.
 
 ### Step 3. Topo requeue for 10 parcels
 
@@ -452,6 +541,10 @@ time.
 
 Each is recorded in its STATUS.md row. Each is yours to overturn.
 
+**After the review, the owner's calls (dated 2026-12-26):** 1 stands. 2 is
+overturned in part; the call and what was built follow it below. 3 stands.
+4 stands, and nothing is deleted. 5 stands.
+
 1. **RT-3: a failed run that never reached a worker counts for nothing.** No
    task rows: a job the broker refused, or one no worker picked up. Reason:
    it asked nothing of any upstream, and counting it turns one dispatch
@@ -461,6 +554,11 @@ Each is recorded in its STATUS.md row. Each is yours to overturn.
    failed by the janitor does. Cost: the visitor whose visit takes over such
    a run gets "failed, a refresh after <time> will" where they used to get a
    new run at once. One existing test was changed to say so.
+
+   **Overturned in part by the owner.** A stranded run still counts toward
+   the three, but it carries no cooldown: the next visit starts a run at
+   once, unless the three are used. Built in `f102416`; see item 1. The
+   changed test is back as it is on `main`.
 3. **TA-7: an empty answer for a parcel with no cards is `indeterminate`,**
    not `absent`. Reason: the collection covers the country, all 175 parcels
    hold cards, and the only empty answers ever read were faults. Cost: a
@@ -519,3 +617,31 @@ Each is recorded in its STATUS.md row. Each is yours to overturn.
 
 The local `backend/pyproject.toml` and `uv.lock` are unchanged: no new
 dependency. No migration was added.
+
+### After the review: checks at `f102416`
+
+The table above was run before `5b972f5`, which changed one docstring and
+the docs after the last whole-suite run. These were run at `f102416`. The
+commit that adds this section changes two markdown files and no code.
+
+| Check | Result |
+|---|---|
+| `pytest`, whole repository mounted, Postgres tests on | 1,287 passed, 1 skipped (`GIT_SHA=dev`). That is 1,275, less the one test removed, plus 13 new |
+| `pytest`, compose `api` container | 1,219 passed, 69 skipped (the repo-root and Postgres tests) |
+| `ruff check app tests` and the two scripts touched | clean |
+| `ruff format --check app tests` | clean, 95 files |
+| `mypy app`, and the two scripts touched | clean, 49 files and 2 |
+| `vitest run` | 123 passed, 1 expected fail (it was there before), 16 files |
+| `tsc --noEmit` | clean |
+| `eslint src --max-warnings 0` | clean |
+| `prettier --check src` | clean |
+| `tsc && vite build` | built; the chunk-size warning was there before |
+
+The whole suite was run twice at `f102416`. The first run overlapped the
+delete-the-fix edits in the same working tree, so it is not counted; the
+figures above are from the second, with nothing else touching the tree.
+No frontend file changed after `5b972f5`.
+
+The whole suite is run once more at the commit that adds this section, and
+that result is in the hand-over message, since a file cannot name its own
+commit.
