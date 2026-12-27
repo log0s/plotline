@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.parcels import TimelineRequest
 from app.services import usgs_topo as topo_service
+from app.services.open_data import PagedRows
 
 # ── _search_stac_with_retry ──────────────────────────────────────────────────
 
@@ -950,12 +951,12 @@ async def test_fetch_property_inside_coverage_still_queries(
         patch(
             "app.services.county_adapters.query_feature_service",
             new_callable=AsyncMock,
-            return_value=[],
+            return_value=PagedRows([]),
         ),
         patch(
             "app.services.county_adapters.query_ckan_datastore",
             new_callable=AsyncMock,
-            return_value=[],
+            return_value=PagedRows([]),
         ),
         patch(
             "app.tasks.timeline.property_events_service.count_property_events",
@@ -1286,10 +1287,12 @@ async def test_fetch_property_partial_failure_keeps_records_and_marks_partial() 
     # answers with one permit.
     adapter = DenverAdapter()
 
-    async def fake_query(url: str, **kwargs: object) -> list[dict[str, object]]:
+    async def fake_query(url: str, **kwargs: object) -> PagedRows:
         if url == DenverAdapter.COMMERCIAL_PERMITS_URL:
             raise ArcGISError("ArcGIS rate-limited; backing off (HTTP 429)")
-        return [{"ADDRESS": "1437 BANNOCK ST", "CLASS": "Building", "PERMIT_NUM": "permit-1"}]
+        return PagedRows(
+            [{"ADDRESS": "1437 BANNOCK ST", "CLASS": "Building", "PERMIT_NUM": "permit-1"}]
+        )
 
     mock_db = MagicMock()
     mock_db.__enter__ = MagicMock(return_value=mock_db)
@@ -1324,6 +1327,99 @@ async def test_fetch_property_partial_failure_keeps_records_and_marks_partial() 
     assert mock_update.call_args_list[-1].kwargs["items_found"] == 1
 
 
+async def _run_denver_property(residential: object, commercial: object) -> Any:
+    """Run the property task for one Denver address over two stand-in layers.
+
+    Each argument is the layer's answer, or an exception to raise for it.
+    Returns the last ``update_request_task`` call.
+    """
+    from app.services.county_adapters import DenverAdapter
+    from app.tasks.timeline import _fetch_property
+
+    async def fake_query(url: str, **kwargs: object) -> object:
+        answer = commercial if url == DenverAdapter.COMMERCIAL_PERMITS_URL else residential
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    mock_db = MagicMock()
+    mock_db.__enter__ = MagicMock(return_value=mock_db)
+    mock_db.__exit__ = MagicMock(return_value=False)
+    mock_db.execute.return_value.scalars.return_value.first.return_value = MagicMock()
+
+    with (
+        patch("app.db.SessionLocal", return_value=mock_db),
+        patch("app.tasks.timeline.get_adapter_for_county", return_value=DenverAdapter()),
+        patch("app.services.county_adapters.query_feature_service", side_effect=fake_query),
+        patch("app.tasks.timeline.property_events_service.upsert_property_event"),
+        patch(
+            "app.tasks.timeline.property_events_service.count_property_events",
+            return_value=1,
+        ),
+        patch("app.tasks.timeline.imagery_service.update_request_task") as mock_update,
+    ):
+        await _fetch_property(
+            uuid.uuid4(), uuid.uuid4(), "Denver", "08", "1437 BANNOCK ST, DENVER, CO, 80202"
+        )
+    return mock_update.call_args_list[-1]
+
+
+_DENVER_PERMIT = {"ADDRESS": "1437 BANNOCK ST", "CLASS": "Building", "PERMIT_NUM": "permit-1"}
+
+
+@pytest.mark.asyncio
+async def test_a_county_answer_cut_at_the_page_bound_is_partial_and_says_so() -> None:
+    """NEW-3: a cut answer was a log line under a task that said ``complete``.
+
+    Delete-the-fix: go back to ``"partial" if queries_failed else
+    "complete"`` and the status assertion fails.
+    """
+    final = await _run_denver_property(PagedRows([_DENVER_PERMIT], truncated=True), PagedRows([]))
+
+    assert final.args[2] == "partial"
+    assert final.kwargs["error_message"] == (
+        "1 of 2 Denver County property answers held more than the 5,000 rows we read; "
+        "this history is incomplete"
+    )
+    counts = final.kwargs["counts"]
+    # Not a failed query: the trigger that asks again reads this as cut.
+    assert (counts.queries_run, counts.queries_failed) == (2, 0)
+    assert final.kwargs["items_found"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_whole_county_answer_with_no_rows_is_complete() -> None:
+    final = await _run_denver_property(PagedRows([]), PagedRows([]))
+
+    assert final.args[2] == "complete"
+    assert final.kwargs["error_message"] is None
+    assert final.kwargs["counts"].rows_returned == 0
+
+
+@pytest.mark.asyncio
+async def test_a_cut_answer_beside_a_failed_query_says_both() -> None:
+    from app.services.arcgis import ArcGISError
+
+    final = await _run_denver_property(
+        PagedRows([_DENVER_PERMIT], truncated=True), ArcGISError("ArcGIS returned 503")
+    )
+
+    assert final.args[2] == "partial"
+    message = final.kwargs["error_message"]
+    assert "1 of 2 Denver County property queries failed" in message
+    assert "1 of 2 Denver County property answers held more than" in message
+    assert final.kwargs["counts"].queries_failed == 1
+
+
+@pytest.mark.asyncio
+async def test_every_county_query_failing_is_failed_not_cut() -> None:
+    from app.services.arcgis import ArcGISError
+
+    final = await _run_denver_property(ArcGISError("503"), ArcGISError("503"))
+
+    assert final.args[2] == "failed"
+
+
 @pytest.mark.asyncio
 async def test_fetch_property_never_saves_both_directions_of_one_street() -> None:
     """NV-02, through the task: 1600 BROADWAY saved a permit for 1600 S BROADWAY.
@@ -1335,17 +1431,25 @@ async def test_fetch_property_never_saves_both_directions_of_one_street() -> Non
     from app.services.county_adapters import DenverAdapter
     from app.tasks.timeline import _fetch_property
 
-    async def fake_query(url: str, **kwargs: object) -> list[dict[str, object]]:
+    async def fake_query(url: str, **kwargs: object) -> PagedRows:
         if url == DenverAdapter.COMMERCIAL_PERMITS_URL:
-            return [
-                {
-                    "ADDRESS": "1600 N Broadway 470",
-                    "CLASS": "Building",
-                    "PERMIT_NUM": "permit-north",
-                },
-                {"ADDRESS": "1600 S Broadway", "CLASS": "Building", "PERMIT_NUM": "permit-south"},
-            ]
-        return [{"ADDRESS": "1600 BROADWAY", "CLASS": "Building", "PERMIT_NUM": "permit-bare"}]
+            return PagedRows(
+                [
+                    {
+                        "ADDRESS": "1600 N Broadway 470",
+                        "CLASS": "Building",
+                        "PERMIT_NUM": "permit-north",
+                    },
+                    {
+                        "ADDRESS": "1600 S Broadway",
+                        "CLASS": "Building",
+                        "PERMIT_NUM": "permit-south",
+                    },
+                ]
+            )
+        return PagedRows(
+            [{"ADDRESS": "1600 BROADWAY", "CLASS": "Building", "PERMIT_NUM": "permit-bare"}]
+        )
 
     mock_db = MagicMock()
     mock_db.__enter__ = MagicMock(return_value=mock_db)

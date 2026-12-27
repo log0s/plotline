@@ -42,6 +42,7 @@ from app.services.census import (
 )
 from app.services.county_adapters import get_adapter_for_county
 from app.services.geocoder import GeocoderError
+from app.services.open_data import MAX_PAGES, PAGE_SIZE
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -1437,6 +1438,29 @@ async def _fetch_property(
         return 0
 
 
+def _partial_property_message(
+    county: str, attempted: int, failed: int, truncated: int
+) -> str | None:
+    """The sentence a ``partial`` property task shows, or None for a whole answer.
+
+    The page prints it as it is (``ParcelInfo.tsx``), so a failed query and
+    a cut answer each get words of their own.
+    """
+    parts: list[str] = []
+    if failed:
+        parts.append(
+            f"{failed} of {attempted} {county} County property queries failed; "
+            "this history may be incomplete"
+        )
+    if truncated:
+        bound = PAGE_SIZE * MAX_PAGES
+        parts.append(
+            f"{truncated} of {attempted} {county} County property answers held more than "
+            f"the {bound:,} rows we read; this history is incomplete"
+        )
+    return ". ".join(parts) or None
+
+
 async def _fetch_and_persist_property(
     adapter: Any,
     parcel_id: uuid.UUID,
@@ -1545,17 +1569,20 @@ async def _fetch_and_persist_property(
     # county with one query (Adams) already failed correctly under H4's rule;
     # a county with several (Denver's 2 permit layers, DC's 7) used to report
     # the survivors as if they were the whole answer.
-    status = "partial" if queries_failed else "complete"
+    #
+    # NEW-3: and every answer was whole. One still cut at the page bound is
+    # the same known hole by another road, so it is 'partial' too, with its
+    # own sentence. ``queries_failed`` stays the count of failures alone:
+    # ``maybe_refetch_for_backfill`` reads a partial task with none as cut.
+    queries_truncated = sales.queries_truncated + permits.queries_truncated
+    status = "partial" if queries_failed or queries_truncated else "complete"
     _set_task_status(
         timeline_request_id,
         "property",
         status,
         items_found=total_items,
-        error_message=(
-            f"{queries_failed} of {queries_attempted} {county} County property "
-            "queries failed; this history may be incomplete"
-            if status == "partial"
-            else None
+        error_message=_partial_property_message(
+            county, queries_attempted, queries_failed, queries_truncated
         ),
         counts=imagery_service.TaskCounts(
             queries_run=queries_attempted,

@@ -18,6 +18,7 @@ from app.services.county_adapters import (
     _escape_sql_literal,
     get_adapter_for_county,
 )
+from app.services.open_data import PagedRows
 
 # ── _escape_sql_literal ────────────────────────────────────────────────────────
 
@@ -46,7 +47,7 @@ async def test_denver_permits_escapes_and_fans_out() -> None:
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_permits("1437", "BANNOCK")
 
@@ -68,7 +69,7 @@ async def test_denver_permits_escapes_apostrophe_in_street_name() -> None:
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_permits("100", "O'BRIEN")
 
@@ -87,7 +88,7 @@ async def test_dc_permits_fans_out_across_seven_layers() -> None:
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_permits("1300", "4TH")
 
@@ -102,7 +103,7 @@ async def test_dc_sales_escapes_address() -> None:
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_sales("1600", "PENNSYLVANIA")
 
@@ -117,8 +118,9 @@ async def test_dc_sales_asks_for_priced_rows_newest_first_under_a_cap_that_fits(
     Read from DC's layer on 2026-12-25 for ``1300 %4%``: 324 rows, 245 with a
     price, 129 of those at 1300 4TH ST SE itself. Delete-the-fix, one line at
     a time: drop the price filter and the first assertion fails; drop the
-    order and the second does; put the cap back to 20, or to the backlog
-    review's 100, and the third does.
+    order and the second does. The cap that was once 20 is gone: the third
+    holds the adapter to passing none, and
+    ``test_an_answer_longer_than_one_page_is_read_whole`` holds the client.
     """
     from app.services.address_normalizer import extract_search_terms
 
@@ -126,15 +128,16 @@ async def test_dc_sales_asks_for_priced_rows_newest_first_under_a_cap_that_fits(
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_sales(*extract_search_terms("1300 4TH ST SE, WASHINGTON, DC, 20003"))
 
     kwargs = mock_query.call_args_list[0].kwargs
     assert kwargs["where"] == "upper(PROPERTY_ADDRESS) LIKE '1300 %4%' AND LAST_SALE_PRICE > 0"
     assert kwargs["order_by"] == "LAST_SALE_DATE DESC"
-    # Above the 245 priced rows that pattern returns, within the layer's 2000.
-    assert 245 < kwargs["result_record_count"] <= 2000
+    # No cap of the adapter's own: the client reads every page (NEW-3).
+    assert "result_record_count" not in kwargs
+    assert "max_pages" not in kwargs
 
 
 def test_dc_permit_fee_is_not_a_valuation() -> None:
@@ -166,7 +169,7 @@ async def test_adams_permits_where_uses_combined_address() -> None:
     with patch(
         "app.services.county_adapters.query_feature_service",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_permits("12345", "FOX RUN")
 
@@ -183,7 +186,7 @@ async def test_nyc_sales_includes_borough_and_escape() -> None:
     with patch(
         "app.services.county_adapters.query_socrata",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_sales("350", "5TH AVE")
 
@@ -204,8 +207,8 @@ async def test_nyc_sales_finds_a_street_with_a_direction_and_an_ordinal() -> Non
     The pattern and both counts were read from NYC's feed on 2026-12-25:
     0 priced rows for ``'%350 42%'``, and 243 annualized plus 31 rolling for
     ``'350 %42%'``. Delete-the-fix: restore ``'%{sn} {sname}%'`` and the
-    first assertion fails; restore ``limit=200`` and the second does, because
-    one dataset alone returns more rows than that.
+    first assertion fails. ``limit=200`` cut one dataset's answer; the second
+    holds the adapter to passing no cap.
     """
     from app.services.address_normalizer import extract_search_terms, is_address_match
 
@@ -214,7 +217,7 @@ async def test_nyc_sales_finds_a_street_with_a_direction_and_an_ordinal() -> Non
     with patch(
         "app.services.county_adapters.query_socrata",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_sales(*extract_search_terms(parcel))
 
@@ -222,8 +225,10 @@ async def test_nyc_sales_finds_a_street_with_a_direction_and_an_ordinal() -> Non
         assert call.kwargs["where"] == (
             "borough='1' AND upper(address) LIKE '350 %42%' AND sale_price > 0"
         )
-        # The widest answer seen for this pattern in one dataset.
-        assert call.kwargs["limit"] > 596
+        # 596 rows was the widest answer seen for this pattern in one
+        # dataset. No cap of the adapter's own: every page is read (NEW-3).
+        assert "limit" not in call.kwargs
+        assert "max_pages" not in call.kwargs
     # The spellings that pattern returns for this building.
     for stored in (
         "350 WEST 42ND STREET",
@@ -240,7 +245,7 @@ async def test_nyc_permits_escapes_in_borough_filter() -> None:
     with patch(
         "app.services.county_adapters.query_socrata",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         # Apostrophe in number is impossible but exercise on street_name
         await adapter.fetch_permits("350", "O'CONNELL")
@@ -261,7 +266,7 @@ async def test_san_jose_permits_fans_out_across_resources() -> None:
     with patch(
         "app.services.county_adapters.query_ckan_datastore",
         new_callable=AsyncMock,
-        return_value=[],
+        return_value=PagedRows([]),
     ) as mock_query:
         await adapter.fetch_permits("200", "SANTA CLARA")
 
@@ -278,10 +283,8 @@ async def test_san_jose_searches_a_numbered_street_as_the_feed_spells_it() -> No
     location = "444 S 5TH ST  , SAN JOSE CA 95112-5644"
     words = set(location.replace(",", " ").split())
 
-    async def full_text(
-        domain: str, resource_id: str, *, q: str, limit: int
-    ) -> list[dict[str, str]]:
-        return [{"gx_location": location}] if set(q.upper().split()) <= words else []
+    async def full_text(domain: str, resource_id: str, *, q: str) -> PagedRows:
+        return PagedRows([{"gx_location": location}] if set(q.upper().split()) <= words else [])
 
     with patch("app.services.county_adapters.query_ckan_datastore", side_effect=full_text):
         result = await adapter.fetch_permits("444", "5")
@@ -426,7 +429,7 @@ async def test_arcgis_retries_a_429_then_succeeds() -> None:
     ):
         rows = await query_feature_service("https://example.com/FeatureServer/0")
 
-    assert rows == [{"PERMIT_NUM": "1"}]
+    assert rows == PagedRows([{"PERMIT_NUM": "1"}])
     assert get.await_count == 2
     assert sleep.await_count == 1
 
@@ -592,7 +595,7 @@ _CLIENTS = [
 @pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
 @pytest.mark.parametrize("status", [500, 502, 503, 504])
 async def test_a_5xx_is_asked_again_and_the_answer_is_whole(
-    ask: Any, payload: object, rows: object, status: int
+    ask: Any, payload: object, rows: Any, status: int
 ) -> None:
     with (
         patch(
@@ -602,7 +605,7 @@ async def test_a_5xx_is_asked_again_and_the_answer_is_whole(
         ) as get,
         patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock) as sleep,
     ):
-        assert await ask() == rows
+        assert await ask() == PagedRows(rows)
 
     assert get.await_count == 2
     assert sleep.await_count == 1
@@ -610,7 +613,7 @@ async def test_a_5xx_is_asked_again_and_the_answer_is_whole(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("ask", "payload", "rows"), _CLIENTS)
-async def test_a_refused_connection_is_asked_again(ask: Any, payload: object, rows: object) -> None:
+async def test_a_refused_connection_is_asked_again(ask: Any, payload: object, rows: Any) -> None:
     with (
         patch(
             "httpx.AsyncClient.get",
@@ -619,7 +622,7 @@ async def test_a_refused_connection_is_asked_again(ask: Any, payload: object, ro
         ) as get,
         patch("app.services.open_data.asyncio.sleep", new_callable=AsyncMock),
     ):
-        assert await ask() == rows
+        assert await ask() == PagedRows(rows)
 
     assert get.await_count == 2
 
@@ -712,6 +715,170 @@ async def test_one_503_from_san_jose_is_not_a_failed_query() -> None:
 
     assert result.queries_attempted == 3
     assert result.queries_failed == 0
+
+
+# ── NEW-3: an answer is read to its end, or says it was cut ─────────────────
+#
+# Each client asked for one page and logged a warning when it came back full.
+# The three states are tested for each: whole (zero rows included), cut at
+# the page bound, and failed.
+
+
+def _socrata_page(rows: list[dict[str, Any]], more: bool) -> MagicMock:
+    return _json_200_response(rows)
+
+
+def _ckan_page(rows: list[dict[str, Any]], more: bool) -> MagicMock:
+    return _json_200_response({"success": True, "result": {"records": rows}})
+
+
+def _arcgis_page(rows: list[dict[str, Any]], more: bool) -> MagicMock:
+    body: dict[str, Any] = {"features": [{"attributes": row} for row in rows]}
+    if more:
+        body["exceededTransferLimit"] = True
+    return _json_200_response(body)
+
+
+async def _paged_socrata(**kwargs: Any) -> Any:
+    from app.services.socrata import query_socrata
+
+    return await query_socrata("data.cityofnewyork.us", "ipu4-2q9a", **kwargs)
+
+
+async def _paged_ckan(**kwargs: Any) -> Any:
+    from app.services.ckan import query_ckan_datastore
+
+    return await query_ckan_datastore("data.sanjoseca.gov", "some-resource-id", **kwargs)
+
+
+async def _paged_arcgis(**kwargs: Any) -> Any:
+    from app.services.arcgis import query_feature_service
+
+    return await query_feature_service("https://example.com/FeatureServer/0", **kwargs)
+
+
+# client, page builder, the request's offset key, its order key, how the order ends
+_PAGED = [
+    pytest.param(_paged_socrata, _socrata_page, "$offset", "$order", ":id", id="socrata"),
+    pytest.param(_paged_ckan, _ckan_page, "offset", "sort", "_id asc", id="ckan"),
+    pytest.param(
+        _paged_arcgis, _arcgis_page, "resultOffset", "orderByFields", "OBJECTID", id="arcgis"
+    ),
+]
+_ROWS = [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "page", "offset_key", "order_key", "order_end"), _PAGED)
+async def test_an_answer_longer_than_one_page_is_read_whole(
+    ask: Any, page: Any, offset_key: str, order_key: str, order_end: str
+) -> None:
+    """Delete-the-fix: return after the first page and three rows are lost."""
+    pages = [page(_ROWS[0:2], True), page(_ROWS[2:4], True), page(_ROWS[4:5], False)]
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=pages) as get:
+        answer = await ask(page_size=2)
+
+    assert answer == PagedRows(_ROWS, truncated=False)
+    sent = [call.kwargs["params"] for call in get.await_args_list]
+    assert [p[offset_key] for p in sent] == [0, 2, 4]
+    # Every page is asked for in one order that no two rows can tie in.
+    assert all(p[order_key].endswith(order_end) for p in sent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "page", "offset_key", "order_key", "order_end"), _PAGED)
+async def test_an_answer_with_rows_left_at_the_page_bound_says_it_was_cut(
+    ask: Any, page: Any, offset_key: str, order_key: str, order_end: str
+) -> None:
+    pages = [page(_ROWS[0:2], True), page(_ROWS[2:4], True), page(_ROWS[4:5], False)]
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=pages) as get:
+        answer = await ask(page_size=2, max_pages=2)
+
+    assert answer == PagedRows(_ROWS[0:4], truncated=True)
+    assert get.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "page", "offset_key", "order_key", "order_end"), _PAGED)
+async def test_an_answer_with_no_rows_is_whole(
+    ask: Any, page: Any, offset_key: str, order_key: str, order_end: str
+) -> None:
+    with patch(
+        "httpx.AsyncClient.get", new_callable=AsyncMock, return_value=page([], False)
+    ) as get:
+        answer = await ask()
+
+    assert answer == PagedRows([], truncated=False)
+    assert get.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ask", "page", "offset_key", "order_key", "order_end"), _PAGED)
+async def test_a_page_that_fails_fails_the_query_and_keeps_no_rows(
+    ask: Any, page: Any, offset_key: str, order_key: str, order_end: str
+) -> None:
+    """The first page's rows are not an answer. Never a smaller success."""
+    from app.services.county_adapters import QUERY_ERRORS
+
+    pages = [page(_ROWS[0:2], True), _status_response(404)]
+    with (
+        patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=pages),
+        pytest.raises(QUERY_ERRORS, match="404"),
+    ):
+        await ask(page_size=2)
+
+
+@pytest.mark.asyncio
+async def test_arcgis_reads_on_when_the_layer_shortens_a_page() -> None:
+    """A layer whose own limit is under the page size sets the flag on a short page."""
+    pages = [_arcgis_page(_ROWS[0:1], True), _arcgis_page(_ROWS[1:2], False)]
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=pages) as get:
+        answer = await _paged_arcgis(page_size=2)
+
+    assert answer == PagedRows(_ROWS[0:2], truncated=False)
+    assert [c.kwargs["params"]["resultOffset"] for c in get.await_args_list] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_ckan_reads_to_the_total_and_no_further() -> None:
+    def ckan(rows: list[dict[str, Any]], total: int) -> MagicMock:
+        return _json_200_response({"success": True, "result": {"records": rows, "total": total}})
+
+    pages = [ckan(_ROWS[0:2], 4), ckan(_ROWS[2:4], 4)]
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=pages) as get:
+        answer = await _paged_ckan(page_size=2)
+
+    assert answer == PagedRows(_ROWS[0:4], truncated=False)
+    assert get.await_count == 2, "the second page is full, and the total says it is the last"
+
+
+@pytest.mark.asyncio
+async def test_nyc_permits_are_not_ordered_by_the_text_date() -> None:
+    """``issuance_date`` is text in two spellings: an order on it is by month."""
+    adapter = NewYorkCountyAdapter()
+    with patch(
+        "app.services.county_adapters.query_socrata",
+        new_callable=AsyncMock,
+        return_value=PagedRows([]),
+    ) as mock_query:
+        await adapter.fetch_permits("2", "BROADWAY")
+
+    assert "order" not in mock_query.call_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_a_cut_answer_reaches_the_rollup_as_cut_with_its_rows() -> None:
+    adapter = NewYorkCountyAdapter()
+    row = {"job__": "1", "house__": "2", "street_name": "BROADWAY"}
+    with patch(
+        "app.services.county_adapters.query_socrata",
+        new_callable=AsyncMock,
+        return_value=PagedRows([row], truncated=True),
+    ):
+        result = await adapter.fetch_permits("2", "BROADWAY")
+
+    assert (result.queries_attempted, result.queries_failed, result.queries_truncated) == (1, 0, 1)
+    assert len(result.events) == 1
 
 
 @pytest.mark.asyncio

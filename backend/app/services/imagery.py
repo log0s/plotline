@@ -746,9 +746,22 @@ def maybe_refetch_for_backfill(
             # full-scope request on every single visit, forever. Only a code
             # change — a new adapter, or a change to the coverage rule — can
             # move it, and that arrives as a deploy, not as a refetch.
+            #
+            # A 'partial' task with no failed query is the third case
+            # (NEW-3): every query answered and at least one answer was cut
+            # at the page bound. ASSUMPTION: the county's rows for an address
+            # do not shrink, so the same pages asked again end at the same
+            # bound. Only a wider bound or a narrower query moves it, and
+            # both arrive as a deploy. A task from before the counts existed
+            # has no count and is asked again, as it always was.
             covered = prop_task is None or prop_task.coverage != "not_covered"
+            cut_only = (
+                prop_task is not None
+                and prop_task.status == "partial"
+                and prop_task.queries_failed == 0
+            )
             degraded = not prop_task or prop_task.status in ("skipped", "partial", "failed")
-            if covered and degraded and may_retry("property"):
+            if covered and degraded and not cut_only and may_retry("property"):
                 needs_refetch = True
                 logger.info(
                     "Property task missing/skipped/partial/failed — refetch needed",

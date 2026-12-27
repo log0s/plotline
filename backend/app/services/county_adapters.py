@@ -26,6 +26,7 @@ import httpx
 from app.services.address_normalizer import with_ordinal
 from app.services.arcgis import ArcGISError, query_feature_service
 from app.services.ckan import CKANError, query_ckan_datastore
+from app.services.open_data import PagedRows
 from app.services.socrata import SocrataError, query_socrata
 
 logger = logging.getLogger(__name__)
@@ -118,11 +119,16 @@ class SourceFetchResult:
     empty ``events`` list, so the caller needs the query counts to tell them
     apart. Adapters with no public API for a source return zero attempts —
     that's neither success nor failure, just nothing to ask.
+
+    ``queries_truncated`` is the third state (NEW-3): the query answered,
+    and the answer still had rows left at the page bound. Its rows are kept
+    and the history is known to be short.
     """
 
     events: list[PropertyEventData] = field(default_factory=list)
     queries_attempted: int = 0
     queries_failed: int = 0
+    queries_truncated: int = 0
 
     @property
     def all_queries_failed(self) -> bool:
@@ -130,17 +136,23 @@ class SourceFetchResult:
 
 
 def _collect(
-    chunks: Sequence[list[dict[str, Any]] | None],
+    chunks: Sequence[PagedRows | None],
     parse_row: Callable[[dict[str, Any]], PropertyEventData | None],
 ) -> SourceFetchResult:
-    """Parse query results into events, counting ``None`` chunks as failures."""
+    """Parse query results into events.
+
+    A ``None`` chunk is a query that failed. A chunk cut at the page bound
+    is counted too, and its rows are kept.
+    """
     events: list[PropertyEventData] = []
     failed = 0
+    truncated = 0
     for chunk in chunks:
         if chunk is None:
             failed += 1
             continue
-        for row in chunk:
+        truncated += chunk.truncated
+        for row in chunk.rows:
             event = parse_row(row)
             if event is not None:
                 events.append(event)
@@ -148,6 +160,7 @@ def _collect(
         events=events,
         queries_attempted=len(chunks),
         queries_failed=failed,
+        queries_truncated=truncated,
     )
 
 
@@ -280,13 +293,12 @@ class DenverAdapter(CountyAdapter):
         sname = _escape_sql_literal(street_name)
         where = f"upper(ADDRESS) LIKE '{sn} %{sname}%'"
 
-        async def _query(url: str, label: str) -> list[dict[str, Any]] | None:
+        async def _query(url: str, label: str) -> PagedRows | None:
             try:
                 return await query_feature_service(
                     url,
                     where=where,
                     order_by="DATE_ISSUED DESC",
-                    result_record_count=100,
                 )
             except QUERY_ERRORS as exc:
                 logger.warning("Denver permits query failed", extra={"label": label}, exc_info=exc)
@@ -423,13 +435,12 @@ class AdamsCountyAdapter(CountyAdapter):
         sn = _escape_sql_literal(street_number)
         sname = _escape_sql_literal(street_name)
         where = f"upper(CombinedAddress) LIKE '{sn} %{sname}%'"
-        rows: list[dict[str, Any]] | None
+        rows: PagedRows | None
         try:
             rows = await query_feature_service(
                 self.PERMITS_URL,
                 where=where,
                 order_by="CaseOpened DESC",
-                result_record_count=100,
             )
         except QUERY_ERRORS as exc:
             logger.warning("Adams County permits query failed", exc_info=exc)
@@ -485,9 +496,9 @@ class DCAdapter(CountyAdapter):
     SALES_URL = f"{_PROPERTY_BASE}/56"  # ITSPE FACTS — address + last sale
     # PROPERTY_ADDRESS ends in the ZIP, so one search word matches far more
     # than its street: "1300 %4%" is 324 rows, 245 of them with a price
-    # (read 2026-12-25). The cap was 20 with no order, so which rows came
-    # back was up to the server (FV-3, G6). The layer allows 2000.
-    SALES_ROW_CAP = 1000
+    # (read 2026-12-25). The cap was once 20 with no order, so which rows
+    # came back was up to the server (FV-3, G6). Every page is read now
+    # (NEW-3).
 
     _PERMITS_BASE = "https://maps2.dcgis.dc.gov/dcgis/rest/services/FEEDS/DCRA/MapServer"
     # Year-specific permit layers (query recent years for reasonable coverage)
@@ -538,7 +549,7 @@ class DCAdapter(CountyAdapter):
         # sales (_parse_sale drops them), so they are not fetched: they only
         # use up the cap.
         where = f"upper(PROPERTY_ADDRESS) LIKE '{sn} %{sname}%' AND LAST_SALE_PRICE > 0"
-        rows: list[dict[str, Any]] | None
+        rows: PagedRows | None
         try:
             rows = await query_feature_service(
                 self.SALES_URL,
@@ -549,7 +560,6 @@ class DCAdapter(CountyAdapter):
                     "APPRAISED_VALUE_CURRENT_TOTAL"
                 ),
                 order_by="LAST_SALE_DATE DESC",
-                result_record_count=self.SALES_ROW_CAP,
             )
         except QUERY_ERRORS as exc:
             logger.warning("DC sales query failed", exc_info=exc)
@@ -595,14 +605,13 @@ class DCAdapter(CountyAdapter):
         sname = _escape_sql_literal(street_name)
         where = f"upper(FULL_ADDRESS) LIKE '{sn} %{sname}%'"
 
-        async def _query(layer_id: int, year_label: str) -> list[dict[str, Any]] | None:
+        async def _query(layer_id: int, year_label: str) -> PagedRows | None:
             url = f"{self._PERMITS_BASE}/{layer_id}"
             try:
                 return await query_feature_service(
                     url,
                     where=where,
                     order_by="ISSUE_DATE DESC",
-                    result_record_count=50,
                 )
             except QUERY_ERRORS as exc:
                 logger.warning(
@@ -717,13 +726,12 @@ class SantaClaraAdapter(CountyAdapter):
         # permits, and the five rows read were all on 5TH ST (CA-5).
         search_term = f"{street_number} {with_ordinal(street_name)}"
 
-        async def _query(resource_id: str, label: str) -> list[dict[str, Any]] | None:
+        async def _query(resource_id: str, label: str) -> PagedRows | None:
             try:
                 return await query_ckan_datastore(
                     self.DOMAIN,
                     resource_id,
                     q=search_term,
-                    limit=100,
                 )
             except QUERY_ERRORS as exc:
                 logger.warning(
@@ -815,9 +823,9 @@ class NewYorkCountyAdapter(CountyAdapter):
     PERMITS_RESOURCE = "ipu4-2q9a"
     # One search word matches other streets too: "350 %42%" returned 243
     # priced rows from the annualized dataset (read 2026-12-25), and the
-    # backlog review saw 596 from one dataset. The cap has to clear that, or
-    # the newest 200 rows of other streets crowd out the parcel's own.
-    SALES_ROW_CAP = 1000
+    # backlog review saw 596 from one dataset. A cap under that let the
+    # newest rows of other streets crowd out the parcel's own, so every page
+    # is read (NEW-3).
 
     # The Census keeps the direction on a Manhattan address, where Park
     # Avenue and Park Avenue South are two streets. So a record with a
@@ -855,14 +863,13 @@ class NewYorkCountyAdapter(CountyAdapter):
         # the start, so "1350 ..." no longer matches either.
         where = f"borough='1' AND upper(address) LIKE '{sn} %{sname}%' AND sale_price > 0"
 
-        async def _query(resource_id: str, label: str) -> list[dict[str, Any]] | None:
+        async def _query(resource_id: str, label: str) -> PagedRows | None:
             try:
                 return await query_socrata(
                     self.DOMAIN,
                     resource_id,
                     where=where,
                     order="sale_date DESC",
-                    limit=self.SALES_ROW_CAP,
                     app_token=app_token,
                 )
             except QUERY_ERRORS as exc:
@@ -916,14 +923,19 @@ class NewYorkCountyAdapter(CountyAdapter):
         sn = _escape_sql_literal(street_number)
         sname = _escape_sql_literal(street_name)
         where = f"borough='MANHATTAN' AND house__='{sn}' AND upper(street_name) LIKE '%{sname}%'"
-        rows: list[dict[str, Any]] | None
+        rows: PagedRows | None
         try:
+            # No date in the order. ``issuance_date`` is text in two
+            # spellings, 2013-11-18 and 11/18/2013, so "issuance_date DESC"
+            # put the undated rows first, then the few ISO ones, then every
+            # year's Decembers down to its Januaries. Cut at 100, that kept
+            # the second half of each year and no particular years: at one
+            # address the 100 ended at July, of 197 (read 2026-12-27,
+            # NEW-3). Every page is read now, in the dataset's row order.
             rows = await query_socrata(
                 self.DOMAIN,
                 self.PERMITS_RESOURCE,
                 where=where,
-                order="issuance_date DESC",
-                limit=100,
                 app_token=app_token,
             )
         except QUERY_ERRORS as exc:

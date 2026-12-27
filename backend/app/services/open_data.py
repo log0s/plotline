@@ -1,9 +1,13 @@
-"""What the three county open-data clients share: one retry rule.
+"""What the three county open-data clients share: one retry rule, one paging rule.
 
 ArcGIS, Socrata and CKAN portals fail the same transient ways, and until
 TA-4 only the ArcGIS client asked again, and only after a 429. One 503 from
 San Jose's CKAN, answered in 0.4 s, was one failed query and a ``partial``
 property task (CA-12).
+
+Each client also asked for one page and logged a warning when it came back
+full (NEW-3). The task still said ``complete``. Four of production's five
+New York permit answers were cut at 100 rows that way, of 197 to 1,924.
 """
 
 from __future__ import annotations
@@ -12,6 +16,9 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -31,6 +38,63 @@ RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 RETRY_AFTER_CAP_S = 20.0
 
 RETRY_JITTER_FRACTION = 0.25
+
+# One query reads at most PAGE_SIZE * MAX_PAGES rows: 5,000. The largest
+# answer read in production is 1,924 (NYC permits, 2026-12-27). An answer
+# with rows left at the bound is cut, and says so (``PagedRows.truncated``).
+PAGE_SIZE = 1000
+MAX_PAGES = 5
+
+
+@dataclass(frozen=True)
+class Page:
+    """One page of an answer. ``more``: the service holds rows after it."""
+
+    rows: list[dict[str, Any]]
+    more: bool
+
+
+@dataclass(frozen=True)
+class PagedRows:
+    """A whole answer, or one cut at the page bound.
+
+    The three states a caller has to keep apart: rows with ``truncated``
+    false is the whole answer, and no rows is then "nothing there";
+    ``truncated`` is an answer known to be missing rows; a failure is the
+    client's exception, never a ``PagedRows``.
+    """
+
+    rows: list[dict[str, Any]]
+    truncated: bool = False
+
+
+async def read_all_pages(
+    fetch_page: Callable[[int], Awaitable[Page]],
+    *,
+    max_pages: int = MAX_PAGES,
+    what: str,
+) -> PagedRows:
+    """Read pages from offset 0 until the service says there is no more.
+
+    ``fetch_page`` takes the offset, which is the number of rows read so
+    far, so a service that hands back a shorter page than was asked for is
+    still read in order. Its queries must carry a total order, or two pages
+    can hold the same row and miss another. A page that fails raises through
+    here: the rows already read are not an answer.
+    """
+    rows: list[dict[str, Any]] = []
+    for _ in range(max_pages):
+        page = await fetch_page(len(rows))
+        rows.extend(page.rows)
+        if not page.more:
+            return PagedRows(rows)
+        if not page.rows:
+            break
+    logger.warning(
+        "Open-data answer is cut at the page bound",
+        extra={"what": what, "rows": len(rows), "max_pages": max_pages},
+    )
+    return PagedRows(rows, truncated=True)
 
 
 def _retry_wait(resp: httpx.Response | None, fallback: float) -> float:

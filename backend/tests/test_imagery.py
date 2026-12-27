@@ -401,6 +401,44 @@ def test_backfill_retries_a_partial_property_task(db: Session) -> None:
     assert maybe_refetch_for_backfill(db, parcel, req) is not None
 
 
+def _set_property_query_counts(db: Session, req: object, run: int, failed: int) -> None:
+    from app.models.parcels import TimelineRequestTask
+
+    task = (
+        db.query(TimelineRequestTask)
+        .filter_by(timeline_request_id=req.id, source="property")  # type: ignore[attr-defined]  # req is the ORM row
+        .one()
+    )
+    task.queries_run, task.queries_failed = run, failed
+    db.commit()
+
+
+def test_backfill_retries_a_partial_task_that_lost_a_query(db: Session) -> None:
+    """The failed half of 'partial', with its counts on the row."""
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _backfill_setup(db, "partial")
+    _set_property_query_counts(db, req, run=3, failed=1)
+
+    assert maybe_refetch_for_backfill(db, parcel, req) is not None
+
+
+def test_backfill_does_not_ask_again_for_an_answer_that_was_only_cut(db: Session) -> None:
+    """NEW-3: every query answered and one answer was cut at the page bound.
+
+    The same pages asked again end at the same bound, so a run started for
+    it is a full run for nothing, at every visit after the cooldown until
+    the retry limit. Delete-the-fix: drop ``not cut_only`` from the trigger
+    and this returns a request.
+    """
+    from app.services.imagery import maybe_refetch_for_backfill
+
+    parcel, req = _backfill_setup(db, "partial")
+    _set_property_query_counts(db, req, run=3, failed=0)
+
+    assert maybe_refetch_for_backfill(db, parcel, req) is None
+
+
 def test_backfill_never_retries_a_not_covered_property_task(db: Session) -> None:
     """A jurisdiction gap is not a transient one.
 
