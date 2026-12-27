@@ -23,6 +23,15 @@ sits: in item 1, the delete-the-fix table, step 2, "Decided by default" and
 "Checks run". Everything else is as it was written at `5b972f5`. Production
 still runs `6a0e9b4` (05:20Z).
 
+**Later (2026-12-27, after the deploy).** Deployed as `566fba8`. Under the
+owner's one-time authorization the session ran all four steps. It stopped
+once, after 3 of step 2's 5 parcels: `64a47cd8` holds 90 permits, not the
+"about 86" this report gives, because 4 belong to another building (UA-2 in
+STATUS.md). The owner said to go on. Step 3 ended with 9 of 10 complete and
+1 failed on a faulty TNM 200, and removed 3 of the 5 wrong cards without
+replacing any, where this report expected a sheet to be gained. The record
+is `WRITES.md` beside this file. Nothing else in this report was changed.
+
 ## Read this first
 
 1. **Seven items are built, one is accepted with evidence, one is a report.**
