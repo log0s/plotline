@@ -262,7 +262,13 @@ def test_redelivered_request_reset_clears_prior_year_rows(
 # ── Driving the real fetch loops ──────────────────────────────────────────────
 
 _BBOX = (-105.0, 39.0, -104.0, 40.0)
-_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+# The first ``scripts/`` above this file that holds the scripts. Two levels up
+# is the repository's on the host and nothing in the compose container, which
+# mounts it at ``/app/scripts``; the test passed there only when another test
+# file had already imported the module (RT-8).
+_SCRIPTS_DIR = next(
+    p / "scripts" for p in Path(__file__).resolve().parents if (p / "scripts" / "seed.py").exists()
+)
 
 
 def _stac_item(item_id: str, dt: str, cloud: float = 5.0) -> dict[str, object]:
