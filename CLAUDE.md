@@ -96,6 +96,27 @@ Production is read-only from any session, and reads go through Fly:
     fly logs -a <app>
 
 - Use `-C`, not the interactive console. SQL is `SELECT` only.
+- **The worker sleeps** (SL-9). It stops itself after 10 idle minutes, and
+  `fly ssh` cannot reach a stopped machine. Before anything on
+  `plotline-worker`, ask for the worker from the API machine, as a visitor's
+  search does, whether `fly status` shows it `stopped` or `started`:
+
+      curl https://log0s-plotline-api.fly.dev/api/v1/health
+      fly ssh console -a log0s-plotline-api -C "curl -s -o /dev/null -m 25 -w '%{http_code}' http://plotline-worker.flycast/"
+
+  The first wakes the API; the second must print `200`. It starts a stopped
+  worker, and gives a running one 10 more minutes, so it cannot stop in the
+  seconds a command is beginning. The owner may use
+  `fly machine start <id> -a plotline-worker` on a stopped machine instead; a
+  session may not run `fly machine`.
+  - Once a command is running, the worker does not stop under it, attached or
+    detached, and it stays up 10 minutes after a process it has seen end (it
+    looks every 30 s). No keep-alive is needed.
+  - Each visit costs those 10 minutes of machine time. Do not wake the worker
+    for a read the API machine can answer.
+  - `fly image show` and `fly status` read a stopped machine without starting
+    it. A stopped machine shows its `ready` check as not passing; that is a
+    sleeping worker, not a fault.
 - Never point a local process at production: no `docker compose exec` with a prod
   `DATABASE_URL`, no prod credentials in a local `.env`, no local `psql` against
   Neon. If a command needs the prod database, it runs inside the Fly machine.

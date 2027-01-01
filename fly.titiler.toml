@@ -81,9 +81,10 @@ primary_region = 'lax'
 [http_service]
   internal_port = 8000
   force_https = true
-  # Sleeps when idle; Fly Proxy wakes it on the next request. The worker is
-  # deliberately excluded (fly.worker.toml): Fly only wakes machines on HTTP
-  # traffic, and Celery receives none.
+  # Sleeps when idle; Fly Proxy wakes it on the next request. The worker
+  # sleeps another way (fly.worker.toml, SL-9): it receives no HTTP traffic
+  # for the proxy to count, so it stops itself when idle and the API asks
+  # the proxy for it at a private address.
   auto_stop_machines = 'suspend'
   auto_start_machines = true
   min_machines_running = 0

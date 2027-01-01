@@ -31,8 +31,8 @@ app = "log0s-plotline-api"
      internal_port = 8000
      force_https = true
      # Sleeps when idle; Fly Proxy wakes it on the next request. The worker
-     # does not sleep (fly.worker.toml): the proxy would suspend it under a
-     # running job.
+     # sleeps too, but stops itself (fly.worker.toml, SL-9): the proxy counts
+     # only its own traffic and would suspend it under a running job.
      auto_stop_machines = "suspend"
      auto_start_machines = true
      min_machines_running = 0
