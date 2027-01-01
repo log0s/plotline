@@ -30,11 +30,10 @@ logger = logging.getLogger(__name__)
 _CONNECT_TIMEOUT_S = 5.0
 _ANSWER_TIMEOUT_S = 20.0
 
-# A visitor typing an address, or a crawler on the autocomplete route, sends
-# at most one wake in this window. An unneeded one costs a request the worker
-# answers in milliseconds; once the worker may stop itself it also costs one
-# idle period awake, so the worst case is a worker that never sleeps, which
-# is what it cost before it could.
+# A visitor typing or submitting an address, or a crawler on either route,
+# sends at most one early wake in this window. An unneeded one costs a request
+# the worker answers in milliseconds and one idle period awake, so the worst
+# case is a worker that never sleeps, which is what it cost before it could.
 EARLY_WAKE_WINDOW_S = 60.0
 
 # A run still queued after this long was not picked up by the wake its

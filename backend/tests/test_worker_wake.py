@@ -347,6 +347,59 @@ def test_a_wake_sent_for_a_dispatch_counts_against_the_autocomplete_window(
     assert proxy.urls == [_URL]
 
 
+# ── The start of a search ─────────────────────────────────────────────────────
+
+
+def _search(client: TestClient, address: str, geocoder: Any) -> httpx.Response:
+    with patch("app.api.v1.geocode.geocoder_service.geocode_address", geocoder):
+        return client.post("/api/v1/geocode", json={"address": address})
+
+
+def test_a_search_wakes_the_worker_before_the_geocoder_is_asked(
+    client: TestClient, proxy: _Proxy
+) -> None:
+    """The dispatch comes a second or two later; the boot should not wait for it."""
+    from app.services import geocoder as geocoder_service
+
+    claimed_before_geocoding = []
+
+    async def geocoder(**kwargs: Any) -> None:
+        claimed_before_geocoding.append(worker_wake._last_sent_at > 0)
+        raise geocoder_service.AddressNotFoundError("no match")
+
+    response = _search(client, "1437 Bannock St, Denver, CO 80202", geocoder)
+    proxy.wait_for_answers()
+
+    assert response.status_code == 422
+    assert claimed_before_geocoding == [True]
+    assert proxy.seen == ["wake"]
+
+
+def test_a_search_that_is_refused_unasked_sends_no_wake(client: TestClient, proxy: _Proxy) -> None:
+    async def geocoder(**kwargs: Any) -> None:
+        raise AssertionError("an address with no place is not geocoded")
+
+    assert _search(client, "1437 Bannock St", geocoder).status_code == 422
+
+    assert worker_wake._last_sent_at == 0.0
+    assert proxy.urls == []
+
+
+def test_a_search_after_typing_sends_no_second_early_wake(
+    client: TestClient, proxy: _Proxy
+) -> None:
+    from app.services import geocoder as geocoder_service
+
+    async def geocoder(**kwargs: Any) -> None:
+        raise geocoder_service.AddressNotFoundError("no match")
+
+    assert _autocomplete(client, "1437 bannock").status_code == 200
+    proxy.wait_for_answers()
+    _search(client, "1437 Bannock St, Denver, CO 80202", geocoder)
+
+    assert proxy.urls == [_URL]
+
+
 def test_the_wake_address_must_be_a_url() -> None:
     from pydantic import ValidationError
 

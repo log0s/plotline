@@ -279,6 +279,12 @@ async def geocode_address(
             raise HTTPException(status_code=422, detail=_NO_PLACE)
         census_address = served_name
 
+    # Wake the worker now, not at the dispatch: in production the dispatch
+    # came 1.4 s and 2.2 s after this point (2027-01-01), and the worker's
+    # boot is what a new address waits on (SL-9). A search of a known address
+    # wakes it for nothing, which the window shared with autocomplete bounds.
+    worker_wake.wake_worker("search", min_interval_s=worker_wake.EARLY_WAKE_WINDOW_S)
+
     # 1. Geocode — always try forward geocoding first for accurate
     #    house-level coordinates.  When the frontend supplies coords from
     #    autocomplete (Photon), those are often street-level only, so we
