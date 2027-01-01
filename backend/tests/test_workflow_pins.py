@@ -126,6 +126,15 @@ def test_worker_deploy_confirms_a_worker_is_running() -> None:
     assert "exit 1" in checks[0]
 
 
+@pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+def test_worker_deploy_makes_one_machine_and_no_public_address() -> None:
+    """SL-9: the worker has a service, and its wake listener has no authentication."""
+    steps = _steps_by_job(_DEPLOY.read_text())["deploy-worker"]
+    deploy = next(s for s in steps if "flyctl deploy" in s)
+    assert "--ha=false" in deploy
+    assert "--no-public-ips" in deploy
+
+
 @pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
 def test_workflow_token_is_read_only() -> None:
     """SEC-19: GITHUB_TOKEN gets contents: read, and no job widens it."""

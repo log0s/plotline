@@ -2,7 +2,8 @@
 
 The app itself is small: broker/backend configuration plus three signal
 handlers (structlog routing, prefork engine disposal, and the stranded-work
-janitor). The only registered task is
+janitor). The wake listener and the idle exit are connected here and live in
+``app.tasks.idle`` (SL-9). The only registered task is
 ``app.tasks.timeline.fetch_imagery_timeline``, pulled in via ``include``.
 """
 
@@ -11,11 +12,12 @@ from __future__ import annotations
 import logging
 
 from celery import Celery
-from celery.signals import setup_logging, worker_process_init, worker_ready
+from celery.signals import celeryd_init, setup_logging, worker_process_init, worker_ready
 from kombu import Connection
 
 from app.config import get_settings
 from app.logging_config import configure_logging
+from app.tasks import idle
 
 logger = logging.getLogger(__name__)
 
@@ -138,3 +140,6 @@ def sweep_stranded_work(**kwargs: object) -> None:
 setup_logging.connect(configure_worker_logging)
 worker_process_init.connect(dispose_inherited_engine)
 worker_ready.connect(sweep_stranded_work)
+celeryd_init.connect(idle.start_wake_listener)
+worker_ready.connect(idle.report_wake_listener)
+worker_ready.connect(idle.start_idle_exit)

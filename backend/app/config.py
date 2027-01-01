@@ -98,6 +98,11 @@ class Settings(BaseSettings):
     # (cap - reserve); user requests still get the whole cap.
     user_admission_reserve: int = 5
 
+    # ── Worker sleep (SL-9) ───────────────────────────────────────────────────
+    # The worker stops itself after this many idle minutes. Unset, it never
+    # stops itself. Stage 1 leaves it unset everywhere.
+    worker_idle_exit_minutes: float | None = Field(default=None, gt=0)
+
     # ── Planetary Computer SAS signing ────────────────────────────────────────
     # The signing endpoint limits request *rate*, not volume. Unbounded
     # asyncio.gather over a parcel's Landsat years produced ~1 request per

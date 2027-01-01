@@ -364,15 +364,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flyctl-bin"
           tar -xzf "$RUNNER_TEMP/flyctl.tgz" -C "$RUNNER_TEMP/flyctl-bin" flyctl
           echo "$RUNNER_TEMP/flyctl-bin" >> "$GITHUB_PATH"
+      # --ha=false: the worker has a service now (SL-9), and a deploy from
+      # zero machines would otherwise create two. Two would both consume the
+      # queue, and the proxy could start either.
+      # --no-public-ips: the wake listener has no authentication. flyctl
+      # allocates public addresses only on an app's first deploy; this says
+      # never.
       - run: |
-          flyctl deploy --remote-only --config fly.worker.toml \
+          flyctl deploy --remote-only --ha=false --no-public-ips --config fly.worker.toml \
             --build-arg GIT_SHA=${{ github.sha }} \
             --build-arg BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORKER }}
       # flyctl counts a stopped machine as "in a good state", so a deploy can
-      # pass with no worker running (OD-2). This assumes an always-on worker:
-      # if it is ever allowed to sleep (SL-9), wake it here first.
+      # pass with no worker running (OD-2). This assumes an always-on worker,
+      # which it still is: the wake path exists (SL-9 stage 1) and the worker
+      # never stops itself. flyctl leaves a stopped machine stopped, so once
+      # the worker may sleep (stage 2) this step has to start it first.
+      # The standby filter stays: the app is meant to have one machine and no
+      # standby, and if one is ever left it must not pass for a worker.
       - name: Confirm a worker is running the new commit
         run: |
           for attempt in $(seq 1 12); do
