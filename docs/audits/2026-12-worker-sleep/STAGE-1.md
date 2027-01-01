@@ -389,3 +389,79 @@ and is worth writing down before going on.
 
 Not run: anything on Fly that changes state, the frontend suite (no frontend
 change), and the plan's 200-message stop test.
+
+## Later (2027-01-01): deployed, and the gate passed
+
+Added after the fact. Everything above is as it was written on 2026-12-31.
+
+**Deployed as `63ae027`**, deploy #184 (run `53212279414`), green in 2m 36s.
+Read after it: the API's health reports `63ae027`, built 2027-01-01T22:54:54Z;
+`fly image show -a plotline-worker` reads `GH_SHA=63ae027` on the one machine.
+
+**The owner's steps before the deploy.** Private address `fdaa:58:2ead:0:1::3`
+allocated; flyctl asked about no charge. The standby `e7845415f57728` was
+destroyed. One machine is left, `857274c1e0ee68`. Read at 23:08Z: `fly ips
+list` shows that one address, type `private ingress`, and nothing else;
+`fly status --json` shows one machine, no standbys, the service on 8080 with
+autostart on and autostop off, restart policy `on-failure`.
+
+**Both untested claims now hold.** A Flycast request starts a stopped machine
+of this app, and the proxy held the request until the listener answered: 5.3 s
+and 5.4 s, each answered 200. The wake's own thread waits 20 s.
+
+### What the owner and the reviewer measured
+
+| | Search A: pasted, submitted at once | Search B: typed at normal speed |
+|---|---|---|
+| Parcel, run | `53feeb7b`, `77d8638d` | `f6d223e2`, `55aa2071` |
+| First task started, from `created_at` | 9.7 s | 2.2 s |
+| First images | 13.2 s | 5.9 s |
+| Finished | 50.7 s | 79.8 s, of which `usgs_topo` took 79.6 s |
+| On the page, from Enter | geocode answer 2.5 s, first cards 16.4 s, complete 53.1 s | not recorded |
+
+G1, with the worker running: the curl from the API machine to
+`http://plotline-worker.flycast/` answered 200 in 0.012 s. The owner's verdict:
+it felt fine, and stage 2 goes ahead.
+
+### What only the logs show
+
+Read by a session on 2027-01-01 at 23:08Z with `fly logs --no-tail` on both
+apps and `fly status --json`. Times are UTC. A wake's send time is its log
+line's time less its `elapsed_ms`.
+
+| | Search A | Search B |
+|---|---|---|
+| Worker stopped before it | **Yes.** The dispatch wake took 5,288 ms; a running worker answers in 12 to 27 ms. When it stopped is not in what was read | **Yes, for 3.8 s.** Stop asked 23:03:58; Celery exited with code 0 and the machine's exit is stamped 23:04:02.835; the first wake was sent 23:04:06.587 |
+| Who started the machine | Fly's event: `started` 23:01:52 | Fly's events: `starting`, source `proxy`, 23:04:06; `started` 23:04:07 |
+| Wake lines | `reason=dispatch status=200 elapsed_ms=5288` | `reason=autocomplete status=200 elapsed_ms=5446`, then `reason=dispatch status=200 elapsed_ms=27` |
+| Autocomplete wake | None sent | One, 11.8 s before the dispatch |
+| Fly's start line to `ready.` | **Not read** | 6.6 s (Firecracker's line 23:04:06.890; `ready.` 23:04:13.537) |
+| `seconds_before_ready` | **Not read** | 1.9 |
+| Wake sent to `ready.` | At most 8.5 s: the first task started then | 7.0 s |
+| `ready.` to the dispatch | The job was already waiting | Ready 4.9 s before it; the task was received 19 ms after it |
+| `Geocode request received` to `Timeline task dispatched` | 2.19 s | 1.38 s |
+
+- **B counts.** The machine was stopped when B's first wake arrived, and the
+  proxy is what started it.
+- **Neither search woke a machine that had been stopped for long.** B's had
+  been down 3.8 s. A's stop came after G1, whose ssh session opened at
+  23:00:42, so it had been down under 70 s. A machine stopped for hours was
+  not measured.
+- **A's boot lines were not read.** `fly logs --no-tail` returns the last 100
+  lines, and by 23:08Z the worker's began at 23:02:17. A's boot is bounded
+  from outside: the listener answered 5.3 s after the wake was sent, and the
+  first task started 8.5 s after it.
+- **The janitor ran at B's boot** and found nothing.
+- **No wake failed.** Four wake lines in the API's log since its deploy, all
+  200: the three above and one at 22:56:31 with the worker running
+  (`reason=autocomplete`, 24 ms).
+- **A stopped machine stayed stopped** until a wake: SL-12 has what this does
+  and does not answer.
+
+**A decision above is overturned by these numbers.** Section 2 did not build a
+wake at the start of a search, because the geocoder answered in about half a
+second locally and the owner's bar was a second or more. In production the
+time from `Geocode request received` to `Timeline task dispatched` was 2.19 s
+and 1.38 s. The geocoder was 0.59 s and 0.38 s of that; the rest is the
+database writes and the publish, which opens a new connection to Redis each
+time. Stage 2's report takes this up.
