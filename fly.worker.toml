@@ -16,6 +16,12 @@ primary_region = 'lax'
 [env]
   APP_ENV = 'production'
   TITILER_URL = 'https://plotline-titiler.fly.dev'
+  # The worker sleeps (SL-9). After this many minutes with no task, no wake
+  # request, nothing queued or unacknowledged and no other process on the
+  # machine, it exits with code 0 and the machine stays stopped until the API
+  # asks for it (app/tasks/idle.py). Removing this line is the rollback: the
+  # worker then never stops itself.
+  WORKER_IDLE_EXIT_MINUTES = '10'
 
 [processes]
   # One worker, so nobody to gossip or mingle with, and nothing reads its
@@ -34,10 +40,10 @@ primary_region = 'lax'
 #
 # auto_stop_machines is off because the proxy counts only its own traffic and
 # would stop the machine under a running job. The worker stops itself instead
-# (WORKER_IDLE_EXIT_MINUTES, not set: it never stops).
+# (WORKER_IDLE_EXIT_MINUTES above).
 #
-# No checks on this service. Every request to the listener restarts the
-# worker's idle wait, so a periodic check would keep it awake for good.
+# No checks on this service. The proxy sends nothing to a machine whose
+# service check is failing, and a wake must always get through.
 [[services]]
   internal_port = 8080
   protocol = 'tcp'
@@ -48,6 +54,23 @@ primary_region = 'lax'
   [[services.ports]]
     port = 80
     handlers = ['http']
+
+# Has Celery come up? /ready answers 200 once it has, and is the one path on
+# the listener that does not count as a wake, so this check does not keep the
+# worker awake. A top-level check: Fly's docs say these "do not affect request
+# routing". It is what `flyctl deploy` waits on when it restarts a running
+# worker, and what deploy.yml reads after starting a stopped one. A stopped
+# machine shows this check as not passing; that is a sleeping worker, not a
+# fault.
+[checks.ready]
+  port = 8080
+  type = 'http'
+  method = 'get'
+  path = '/ready'
+  interval = '30s'
+  timeout = '2s'
+  grace_period = '5s'
+  processes = ['worker']
 
 # Fly's default, written down because the idle exit depends on it: an exit
 # with code 0 leaves the machine stopped, and any other exit restarts it.

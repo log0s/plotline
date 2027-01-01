@@ -8,6 +8,11 @@ sends the request on; this answers 200. No work arrives here: jobs come over
 Redis. It starts before the pool and before the broker connection, so the
 proxy is not kept waiting on Redis.
 
+``/ready`` is the one path that is not a wake. It answers 200 once Celery is
+ready and 503 before. Fly's health check reads it (fly.worker.toml), and the
+deploy waits for it; a check that counted as a wake would keep the worker
+awake for good.
+
 **The idle exit** is off unless ``WORKER_IDLE_EXIT_MINUTES`` is set. With it,
 the worker stops itself when it has had nothing to do for that long, and the
 machine stays stopped until the next wake. It stops by asking Celery for a
@@ -37,8 +42,15 @@ logger = logging.getLogger(__name__)
 # fly.worker.toml's internal_port; tests/test_worker_idle.py keeps them equal.
 LISTEN_PORT = 8080
 
+# fly.worker.toml's check path; the same test keeps them equal.
+READY_PATH = "/ready"
+
 # Seconds between idle checks.
 _CHECK_EVERY_S = 30.0
+
+# A worker that has not stopped says so this often (SL-9): the line is how a
+# worker that never sleeps gets noticed, and it names what kept it up.
+_SAY_AWAKE_EVERY_S = 3600.0
 
 # What a Fly machine runs besides the app, read on the production worker on
 # 2026-12-31: PID 1 is /fly/init, and /.fly/hallpass is Fly's ssh server. A
@@ -52,7 +64,10 @@ _FLY_PROCESSES = frozenset({"/fly/init", "/.fly/hallpass"})
 _UNACKED_KEY: str = Channel.unacked_key
 
 _last_wake_at = 0.0
+_wake_count = 0
+_last_wake_from = ""
 _listening_since: float | None = None
+_ready = False
 
 
 class _WakeHandler(BaseHTTPRequestHandler):
@@ -61,9 +76,14 @@ class _WakeHandler(BaseHTTPRequestHandler):
     timeout = 5
 
     def do_GET(self) -> None:
-        global _last_wake_at
-        _last_wake_at = time.monotonic()
-        self.send_response(200)
+        if self.path == READY_PATH:
+            self._answer(200 if _ready else 503)
+            return
+        _note_wake(self.headers.get("User-Agent", ""))
+        self._answer(200)
+
+    def _answer(self, status: int) -> None:
+        self.send_response(status)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -98,11 +118,21 @@ def start_wake_listener(**kwargs: object) -> None:
         _listening_since = time.monotonic()
 
 
-def report_wake_listener(**kwargs: object) -> None:
-    """``worker_ready``: say how long the listener was up before Celery was.
+def _note_wake(sender: str) -> None:
+    global _last_wake_at, _wake_count, _last_wake_from
+    _last_wake_at = time.monotonic()
+    _wake_count += 1
+    _last_wake_from = sender[:60]
 
-    Said here because logging is not configured yet when the listener starts.
+
+def report_wake_listener(**kwargs: object) -> None:
+    """``worker_ready``: ``/ready`` answers 200 from here on.
+
+    Also says how long the listener was up before Celery was; said here
+    because logging is not configured yet when the listener starts.
     """
+    global _ready
+    _ready = True
     if _listening_since is None:
         logger.error("Wake listener is not up", extra={"port": LISTEN_PORT})
         return
@@ -118,6 +148,11 @@ def report_wake_listener(**kwargs: object) -> None:
 def last_wake_at() -> float:
     """When a wake request last arrived, on the monotonic clock. 0.0 if never."""
     return _last_wake_at
+
+
+def wakes_received() -> tuple[int, str]:
+    """How many wake requests arrived since boot, and the last one's User-Agent."""
+    return _wake_count, _last_wake_from
 
 
 # ── Idle exit ─────────────────────────────────────────────────────────────────
@@ -209,6 +244,11 @@ class IdleExit:
     worker's or Fly's. Each restarts the wait, so a script run over
     ``fly ssh`` keeps the machine up for the whole period after it ends.
 
+    While it has not stopped it says so once an hour, with what is holding it
+    and how many tasks and wake requests it has had. Tasks that do not rise
+    between two of those lines while wake requests do is a worker kept up by
+    something that brings it no work.
+
     Once idle that long, the broker is asked last, because it is the one
     check that costs Redis commands: a message waiting, or one delivered and
     not acknowledged, holds the worker up. So does a Redis that cannot
@@ -225,6 +265,7 @@ class IdleExit:
         accepted: Callable[[], int] = _tasks_accepted,
         others: Callable[[], list[str] | None] = _other_processes_now,
         last_wake: Callable[[], float] = last_wake_at,
+        wakes: Callable[[], tuple[int, str]] = wakes_received,
         stop: Callable[[], None] = _stop_worker,
     ) -> None:
         self.idle_seconds = idle_seconds
@@ -235,8 +276,10 @@ class IdleExit:
         self._accepted = accepted
         self._others = others
         self._last_wake = last_wake
+        self._wakes = wakes
         self._stop = stop
         self._busy_at = clock()
+        self._awake_since = self._said_awake_at = clock()
         self._accepted_seen = accepted()
         self._held_by: str | None = None
         self._stopping = False
@@ -256,6 +299,24 @@ class IdleExit:
         elif held_by != self._held_by and held_by != _NOT_YET:
             logger.info("Idle exit held", extra={"held_by": held_by})
         self._held_by = held_by
+        self._say_if_long_awake()
+
+    def _say_if_long_awake(self) -> None:
+        now = self._clock()
+        if self._stopping or now - self._said_awake_at < _SAY_AWAKE_EVERY_S:
+            return
+        self._said_awake_at = now
+        wake_requests, last_wake_from = self._wakes()
+        logger.warning(
+            "Worker still awake",
+            extra={
+                "awake_minutes": round((now - self._awake_since) / 60),
+                "held_by": self._held_by,
+                "tasks": self._accepted(),
+                "wake_requests": wake_requests,
+                "last_wake_from": last_wake_from,
+            },
+        )
 
     def _busy(self) -> str | None:
         reason = self._busy_reason()

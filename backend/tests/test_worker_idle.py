@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -28,6 +29,7 @@ class _Worker:
         self.others: list[str] | None = []
         self.backlog: tuple[int, int] | None = (0, 0)
         self.last_wake = 0.0
+        self.wakes = (0, "")
         self.stops = 0
         self.idle_exit = idle.IdleExit(
             _IDLE_S,
@@ -37,6 +39,7 @@ class _Worker:
             accepted=lambda: self.accepted,
             others=lambda: self.others,
             last_wake=lambda: self.last_wake,
+            wakes=lambda: self.wakes,
             stop=self._stop,
         )
         self.now += _IDLE_S + 1
@@ -137,6 +140,47 @@ def test_a_wake_request_restarts_the_wait() -> None:
     worker.last_wake = worker.now - 5
 
     assert worker.check() == 0
+
+
+# ── A worker that never sleeps ────────────────────────────────────────────────
+
+
+def _still_awake(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.message == "Worker still awake"]
+
+
+def test_a_worker_kept_awake_says_so_each_hour_and_names_what_wakes_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Something requests the listener every minute and brings no work."""
+    worker = _Worker()
+    started = worker.now - _IDLE_S - 1
+    caplog.set_level(logging.WARNING, logger="app.tasks.idle")
+
+    for minute in range(1, 121):
+        worker.now = started + minute * 60
+        worker.last_wake = worker.now
+        worker.wakes = (minute, "some-prober/1.0")
+        assert worker.check() == 0
+
+    lines = _still_awake(caplog)
+    assert [(r.awake_minutes, r.wake_requests) for r in lines] == [(60, 60), (120, 120)]  # type: ignore[attr-defined]  # fields passed as logging `extra`
+    assert {(r.tasks, r.last_wake_from, r.held_by) for r in lines} == {  # type: ignore[attr-defined]  # fields passed as logging `extra`
+        (0, "some-prober/1.0", "not idle long enough")
+    }
+
+
+def test_a_worker_that_is_stopping_does_not_say_it_is_still_awake(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """It worked for two hours and is now idle: the line to read is the stop."""
+    worker = _Worker()
+    worker.now += 2 * 3600
+    caplog.set_level(logging.WARNING, logger="app.tasks.idle")
+
+    assert worker.check() == 1
+
+    assert _still_awake(caplog) == []
 
 
 # ── What counts as another process ────────────────────────────────────────────
@@ -272,6 +316,41 @@ def test_the_listener_answers_200_and_notes_the_wake() -> None:
 
 
 @pytest.mark.enable_socket
+def test_the_readiness_check_is_not_a_wake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fly asks every 30 s; if that counted, the worker would never sleep."""
+    monkeypatch.setattr(idle, "_ready", False)
+    server = idle.serve_wake_requests(port=0)
+    assert server is not None
+    url = f"http://127.0.0.1:{server.server_address[1]}{idle.READY_PATH}"
+    try:
+        before = (idle.last_wake_at(), idle.wakes_received())
+        assert httpx.get(url, trust_env=False).status_code == 503
+        idle.report_wake_listener()
+        assert httpx.get(url, trust_env=False).status_code == 200
+        assert (idle.last_wake_at(), idle.wakes_received()) == before
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.enable_socket
+def test_the_listener_counts_wakes_and_keeps_who_sent_the_last(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(idle, "_wake_count", 0)
+    server = idle.serve_wake_requests(port=0)
+    assert server is not None
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        httpx.get(url, trust_env=False, headers={"User-Agent": "first"})
+        httpx.get(url, trust_env=False, headers={"User-Agent": "x" * 200})
+        assert idle.wakes_received() == (2, "x" * 60)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.enable_socket
 def test_a_port_that_is_taken_does_not_stop_the_worker() -> None:
     first = idle.serve_wake_requests(port=0)
     assert first is not None
@@ -313,6 +392,24 @@ def test_fly_starts_the_worker_and_never_stops_it() -> None:
     assert service["auto_stop_machines"] == "off"
     assert "tcp_checks" not in service
     assert "http_checks" not in service
+
+
+@_needs_repo
+def test_the_worker_sleeps_after_ten_idle_minutes() -> None:
+    from app.config import Settings
+
+    minutes = _worker_config()["env"]["WORKER_IDLE_EXIT_MINUTES"]
+
+    assert Settings(worker_idle_exit_minutes=minutes).worker_idle_exit_minutes == 10
+
+
+@_needs_repo
+def test_fly_s_readiness_check_asks_the_path_that_is_not_a_wake() -> None:
+    check = _worker_config()["checks"]["ready"]
+
+    assert (check["type"], check["method"]) == ("http", "get")
+    assert (check["port"], check["path"]) == (idle.LISTEN_PORT, idle.READY_PATH)
+    assert check["processes"] == ["worker"]
 
 
 @_needs_repo

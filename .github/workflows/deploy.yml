@@ -376,33 +376,47 @@ jobs:
             --build-arg BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORKER }}
-      # flyctl counts a stopped machine as "in a good state", so a deploy can
-      # pass with no worker running (OD-2). This assumes an always-on worker,
-      # which it still is: the wake path exists (SL-9 stage 1) and the worker
-      # never stops itself. flyctl leaves a stopped machine stopped, so once
-      # the worker may sleep (stage 2) this step has to start it first.
+      # The worker sleeps (SL-9), so it may be stopped when a deploy begins.
+      # flyctl gives a stopped machine the new image and leaves it stopped,
+      # and counts that as a good state (OD-2): green, with nothing having
+      # booted. So this step starts the machine and waits for Celery to say
+      # it is ready, which Fly reports as the `ready` check (fly.worker.toml).
+      # A worker that was running needs no start: the deploy restarted it and
+      # already waited on the same check. Either way the worker then sleeps
+      # again after its idle period.
+      # Only a stopped machine that already carries the pushed SHA is started,
+      # so an old image is never started from here.
       # The standby filter stays: the app is meant to have one machine and no
       # standby, and if one is ever left it must not pass for a worker.
-      - name: Confirm a worker is running the new commit
-        run: |
-          for attempt in $(seq 1 12); do
-            running=$(flyctl status --config fly.worker.toml --json | jq -r --arg sha "$GITHUB_SHA" '
-              [.Machines[]
-               | select(.state == "started")
-               | select((.config.standbys // []) == [])
-               | select(.image_ref.labels.GH_SHA == $sha)
-               | .id] | join(" ")' || true)
-            if [ -n "$running" ]; then
-              echo "running $GITHUB_SHA: $running"
-              exit 0
-            fi
-            echo "attempt $attempt: no started worker on $GITHUB_SHA"
-            sleep 5
-          done
-          echo "::error::deployed $GITHUB_SHA but no worker is running it; jobs are not being processed"
-          exit 1
+      - name: Start the worker and confirm it is ready on the new commit
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_TOKEN_WORKER }}
+        run: |
+          on_new_commit='.Machines[]
+            | select((.config.standbys // []) == [])
+            | select(.image_ref.labels.GH_SHA == $sha)'
+          for attempt in $(seq 1 36); do
+            machines=$(flyctl status --config fly.worker.toml --json || true)
+            ready=$(jq -r --arg sha "$GITHUB_SHA" "[$on_new_commit"'
+              | select(.state == "started")
+              | select(any(.checks[]?; .name == "ready" and .status == "passing"))
+              | .id] | join(" ")' <<<"$machines" || true)
+            if [ -n "$ready" ]; then
+              echo "ready on $GITHUB_SHA: $ready"
+              exit 0
+            fi
+            stopped=$(jq -r --arg sha "$GITHUB_SHA" "[$on_new_commit"'
+              | select(.state == "stopped")
+              | .id] | join(" ")' <<<"$machines" || true)
+            for id in $stopped; do
+              echo "attempt $attempt: starting $id"
+              flyctl machine start "$id" --config fly.worker.toml || true
+            done
+            echo "attempt $attempt: no ready worker on $GITHUB_SHA"
+            sleep 5
+          done
+          echo "::error::deployed $GITHUB_SHA but no worker is ready on it; jobs are not being processed"
+          exit 1
 
   deploy-titiler:
     needs: [changes, test]

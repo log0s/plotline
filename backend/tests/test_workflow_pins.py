@@ -126,6 +126,162 @@ def test_worker_deploy_confirms_a_worker_is_running() -> None:
     assert "exit 1" in checks[0]
 
 
+_NEW_SHA = "a" * 40
+_OLD_SHA = "b" * 40
+
+# Stands in for flyctl: `status` prints the next prepared answer, and the last
+# one again after that; `machine start` is recorded. `sleep` returns at once.
+_FAKE_FLYCTL = """\
+#!/bin/bash
+echo "$*" >> "$FAKE_FLY/calls"
+if [ "$1" = status ]; then
+  n=$(cat "$FAKE_FLY/asked")
+  echo $((n + 1)) > "$FAKE_FLY/asked"
+  [ -f "$FAKE_FLY/status.$n" ] || n=last
+  [ -s "$FAKE_FLY/status.$n" ] || exit 1
+  cat "$FAKE_FLY/status.$n"
+elif [ "$1 $2" = "machine start" ]; then
+  exit "$(cat "$FAKE_FLY/start_exit")"
+fi
+"""
+
+
+def _worker_machine(
+    state: str,
+    check: str | None = "passing",
+    *,
+    sha: str = _NEW_SHA,
+    standbys: list[str] | None = None,
+) -> dict[str, Any]:
+    machine: dict[str, Any] = {
+        "id": "857274c1e0ee68",
+        "state": state,
+        "config": {"standbys": standbys},
+        "image_ref": {"labels": {"GH_SHA": sha}},
+    }
+    if check is not None:
+        machine["checks"] = [{"name": "ready", "status": check}]
+    return machine
+
+
+def _start_and_confirm(
+    tmp_path: Path, *answers: dict[str, Any] | None, start_exit: int = 0
+) -> list[str]:
+    """Run the worker job's last step against these `flyctl status` answers.
+
+    Returns the `flyctl machine start` calls it made. None is a flyctl error.
+    """
+    step = _steps_by_job(_DEPLOY.read_text())["deploy-worker"][-1]
+    assert "flyctl machine start" in step
+    fake = tmp_path / "fake"
+    bin_ = fake / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "flyctl").write_text(_FAKE_FLYCTL)
+    (bin_ / "sleep").write_text("#!/bin/bash\n")
+    for tool in bin_.iterdir():
+        tool.chmod(0o755)
+    (fake / "asked").write_text("0")
+    (fake / "calls").write_text("")
+    (fake / "start_exit").write_text(str(start_exit))
+    for n, answer in enumerate(answers):
+        text = "" if answer is None else json.dumps({"Machines": [answer]})
+        (fake / f"status.{n}").write_text(text)
+        (fake / "status.last").write_text(text)
+    try:
+        _run_step(
+            step,
+            tmp_path,
+            {
+                "PATH": f"{bin_}:{os.environ['PATH']}",
+                "FAKE_FLY": str(fake),
+                "FLY_API_TOKEN": "not-a-token",
+                "GITHUB_SHA": _NEW_SHA,
+            },
+        )
+    finally:
+        calls = (fake / "calls").read_text().splitlines()
+    return [c for c in calls if c.startswith("machine start")]
+
+
+_needs_deploy = pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
+_START = "machine start 857274c1e0ee68 --config fly.worker.toml"
+
+
+@_needs_deploy
+def test_a_worker_that_was_asleep_is_started_and_must_become_ready(tmp_path: Path) -> None:
+    """SL-9: flyctl leaves a stopped machine stopped, so nothing had booted."""
+    starts = _start_and_confirm(
+        tmp_path,
+        _worker_machine("stopped", "warning"),
+        _worker_machine("started", "warning"),
+        _worker_machine("started", "passing"),
+    )
+
+    assert starts == [_START]
+
+
+@_needs_deploy
+def test_a_worker_the_deploy_restarted_is_not_started_again(tmp_path: Path) -> None:
+    assert _start_and_confirm(tmp_path, _worker_machine("started", "passing")) == []
+
+
+@_needs_deploy
+@pytest.mark.parametrize(
+    "never_ready",
+    [
+        pytest.param(_worker_machine("started", "critical"), id="celery never came up"),
+        pytest.param(_worker_machine("started", None), id="no check reported"),
+        pytest.param(_worker_machine("started", sha=_OLD_SHA), id="ready on an old commit"),
+        pytest.param(_worker_machine("started", standbys=["x"]), id="a standby alone"),
+        pytest.param(None, id="flyctl cannot say"),
+    ],
+)
+def test_the_deploy_fails_without_a_ready_worker_on_the_new_commit(
+    tmp_path: Path, never_ready: dict[str, Any] | None
+) -> None:
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        _start_and_confirm(tmp_path, never_ready)
+
+    assert "no worker is ready on it" in failed.value.stdout
+    assert "machine start" not in (tmp_path / "fake" / "calls").read_text()
+
+
+@_needs_deploy
+def test_a_worker_that_stays_stopped_fails_the_deploy(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        _start_and_confirm(tmp_path, _worker_machine("stopped", "warning"), start_exit=1)
+
+
+@_needs_deploy
+@pytest.mark.parametrize(
+    "not_ours",
+    [
+        pytest.param(_worker_machine("stopped", sha=_OLD_SHA), id="an old image"),
+        pytest.param(_worker_machine("stopped", standbys=["x"]), id="a standby"),
+    ],
+)
+def test_only_a_machine_on_the_new_commit_is_started(
+    tmp_path: Path, not_ours: dict[str, Any]
+) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        _start_and_confirm(tmp_path, not_ours)
+
+    assert "machine start" not in (tmp_path / "fake" / "calls").read_text()
+
+
+@_needs_deploy
+def test_a_start_that_fails_does_not_fail_a_worker_that_came_up(tmp_path: Path) -> None:
+    """A wake can start the machine between this step's read and its start."""
+    starts = _start_and_confirm(
+        tmp_path,
+        _worker_machine("stopped", "warning"),
+        _worker_machine("started", "passing"),
+        start_exit=1,
+    )
+
+    assert starts == [_START]
+
+
 @pytest.mark.skipif(not _DEPLOY.exists(), reason=f"{_DEPLOY} not present")
 def test_worker_deploy_makes_one_machine_and_no_public_address() -> None:
     """SL-9: the worker has a service, and its wake listener has no authentication."""
