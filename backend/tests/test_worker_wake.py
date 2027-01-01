@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -31,10 +32,12 @@ class _Proxy:
         self.hold = threading.Event()
         self.hold.set()
         self.urls: list[str] = []
+        self.seen: list[str | float] = []
         self.answered = threading.Semaphore(0)
 
     def __call__(self, url: str, **kwargs: Any) -> httpx.Response:
         self.urls.append(url)
+        self.seen.append("wake")
         try:
             self.hold.wait(5)
             if self.error is not None:
@@ -54,8 +57,13 @@ class _Proxy:
 
 @pytest.fixture
 def proxy(monkeypatch: pytest.MonkeyPatch) -> _Proxy:
-    """Wakes switched on, no wake sent yet, and the request answered here."""
+    """Wakes switched on, no wake sent yet, and the request answered here.
+
+    A wake thread's wait before its second request is noted and not waited.
+    """
     fake = _Proxy()
+    clock = SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=fake.seen.append)
+    monkeypatch.setattr(worker_wake, "time", clock)
     monkeypatch.setattr(worker_wake, "get_settings", lambda: SimpleNamespace(worker_wake_url=_URL))
     monkeypatch.setattr(worker_wake, "_last_sent_at", 0.0)
     monkeypatch.setattr(worker_wake.httpx, "get", fake)
@@ -104,8 +112,32 @@ def test_a_dispatch_wakes_the_worker(client: TestClient, db: Session, proxy: _Pr
         response = client.post(f"/api/v1/parcels/{_parcel(db)}/timeline")
 
     assert response.status_code == 202
+    proxy.wait_for_answers(2)
+    assert proxy.urls == [_URL, _URL]
+
+
+def test_a_dispatch_wakes_again_once_a_stopping_worker_has_stopped(
+    client: TestClient, db: Session, proxy: _Proxy, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A worker on its way down answers the first wake and starts nothing."""
+    with (
+        patch.object(imagery_service, "_publish_timeline_task"),
+        caplog.at_level(logging.INFO, logger="app.services.worker_wake"),
+    ):
+        client.post(f"/api/v1/parcels/{_parcel(db)}/timeline")
+        proxy.wait_for_answers(2)
+
+    assert proxy.seen == ["wake", worker_wake.DISPATCH_WAKE_AGAIN_AFTER_S, "wake"]
+    assert worker_wake.DISPATCH_WAKE_AGAIN_AFTER_S > 4.8, "the stop seen in production"
+    answers = [r.reason for r in caplog.records if r.message == "Worker wake answered"]  # type: ignore[attr-defined]  # fields passed as logging `extra`
+    assert answers == ["dispatch", "dispatch_again"]
+
+
+def test_only_a_dispatch_wakes_twice(client: TestClient, db: Session, proxy: _Proxy) -> None:
+    assert _autocomplete(client, "1437 bannock").status_code == 200
     proxy.wait_for_answers()
-    assert proxy.urls == [_URL]
+
+    assert proxy.seen == ["wake"]
 
 
 def test_a_failed_wake_fails_neither_the_post_nor_the_row(
@@ -119,12 +151,15 @@ def test_a_failed_wake_fails_neither_the_post_nor_the_row(
         caplog.at_level(logging.ERROR, logger="app.services.worker_wake"),
     ):
         response = client.post(f"/api/v1/parcels/{_parcel(db)}/timeline")
-        proxy.wait_for_answers()
+        proxy.wait_for_answers(2)
 
     assert response.status_code == 202
     assert _run_status(db, response.json()["timeline_request_id"]) == "queued"
     failures = [r for r in caplog.records if r.message == "Worker wake failed"]
-    assert [(r.reason, r.error) for r in failures] == [("dispatch", "ConnectError")]  # type: ignore[attr-defined]  # fields passed as logging `extra`
+    assert [(r.reason, r.error) for r in failures] == [  # type: ignore[attr-defined]  # fields passed as logging `extra`
+        ("dispatch", "ConnectError"),
+        ("dispatch_again", "ConnectError"),
+    ]
 
 
 def test_a_wake_that_cannot_be_started_fails_neither_the_post_nor_the_row(

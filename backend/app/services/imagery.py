@@ -591,7 +591,7 @@ def dispatch_timeline_task(db: Session, request: TimelineRequest) -> bool:
     # After the publish and outside its error handler: the job is queued
     # whether or not the wake works, so a wake can never mark it failed. The
     # status route wakes again for a run that stays queued (SL-9).
-    worker_wake.wake_worker("dispatch")
+    worker_wake.wake_worker("dispatch", again_after_s=worker_wake.DISPATCH_WAKE_AGAIN_AFTER_S)
     return True
 
 
