@@ -176,6 +176,7 @@ def test_a_job_that_was_not_queued_sends_no_wake(db: Session, proxy: _Proxy) -> 
     ):
         assert imagery_service.dispatch_timeline_task(db, request) is False
 
+    assert worker_wake._last_sent_at == 0.0
     assert proxy.urls == []
 
 
