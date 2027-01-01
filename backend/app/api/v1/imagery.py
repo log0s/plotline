@@ -39,6 +39,7 @@ from app.schemas.imagery import (
 )
 from app.services import imagery as imagery_service
 from app.services import stac as stac_service
+from app.services import worker_wake
 from app.services.admission import REFUSED_DETAIL, AdmissionRefused
 from app.services.imagery import ServedSceneRow
 from app.services.titiler import titiler_params
@@ -122,6 +123,10 @@ def get_timeline_request(
     request = imagery_service.get_timeline_request(db, request_id)
     if not request:
         raise HTTPException(status_code=404, detail=f"Timeline request {request_id} not found")
+
+    # The page polls this while a run is in flight, so it is what notices a
+    # run whose wake did not start the worker (SL-9).
+    worker_wake.rewake_if_waiting(request.status, request.created_at)
 
     tasks = [TimelineRequestTaskResponse.model_validate(t) for t in request.tasks]
     retry_at, retries_exhausted = imagery_service.retry_outlook(db, request)

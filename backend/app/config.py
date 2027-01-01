@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     user_admission_reserve: int = 5
 
     # ── Worker sleep (SL-9) ───────────────────────────────────────────────────
+    # Where the API asks Fly's proxy to start the worker: the worker app's
+    # Flycast address (fly.toml). Unset, no wake is sent, which is right for
+    # local runs, for tests, and for scripts on the worker's own machine.
+    worker_wake_url: str | None = None
     # The worker stops itself after this many idle minutes. Unset, it never
     # stops itself. Stage 1 leaves it unset everywhere.
     worker_idle_exit_minutes: float | None = Field(default=None, gt=0)
@@ -129,6 +133,15 @@ class Settings(BaseSettings):
     # in the container (WORKDIR=/app), backend/static_data when running tests
     # from the backend/ directory. Override with STATIC_DIR env var.
     static_dir: str = "static_data"
+
+    @field_validator("worker_wake_url")
+    @classmethod
+    def validate_worker_wake_url(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("WORKER_WAKE_URL must be an http(s) URL")
+        return v
 
     @field_validator("database_url")
     @classmethod

@@ -25,6 +25,7 @@ from app.schemas.geocode import (
 from app.services import geocoder as geocoder_service
 from app.services import imagery as imagery_service
 from app.services import parcels as parcels_service
+from app.services import worker_wake
 from app.services.address_normalizer import has_city_state_or_zip
 from app.services.admission import REFUSED_DETAIL, AdmissionRefused
 
@@ -191,6 +192,10 @@ async def autocomplete(
     settings: Settings = Depends(get_settings),
 ) -> list[AutocompleteSuggestion]:
     """Proxy Photon geocoder for US address autocomplete."""
+    # Someone is typing an address, so the worker gets its boot time now
+    # instead of after the search is sent (SL-9). Not awaited.
+    worker_wake.wake_worker("autocomplete", min_interval_s=worker_wake.EARLY_WAKE_WINDOW_S)
+
     # "house" was added with AA4: a list cached before it can hold a street
     # or a town, and must not be served after it.
     cache_key = f"autocomplete:house:{q.lower().strip()}"

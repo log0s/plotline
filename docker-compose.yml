@@ -41,6 +41,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       TITILER_URL: http://titiler:80
       API_INTERNAL_URL: http://api:8000
+      # The worker's wake listener (SL-9). Nothing sleeps locally; this only
+      # exercises the request production sends.
+      WORKER_WAKE_URL: http://worker:8080/
       CENSUS_API_KEY: ${CENSUS_API_KEY:-}
       # Keep tool caches off the bind mount. The container runs as root and
       # ./backend is mounted at /app, so `make lint` and `make test` write

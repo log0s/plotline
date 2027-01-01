@@ -19,13 +19,20 @@ app = "log0s-plotline-api"
      # addresses resolve to IPv6 only, which broke API→Titiler. Do not
      # re-attempt without IPv6 support on both apps.
      API_INTERNAL_URL = "https://log0s-plotline-api.fly.dev"
+     # The worker's Flycast address (SL-9, fly.worker.toml). A request here
+     # makes Fly's proxy start the worker if it is stopped. Private: it
+     # resolves only inside this organization's network. This is not the
+     # .internal networking reverted in c6213d5: Flycast goes through the
+     # proxy, which reaches the worker on 0.0.0.0. Removing this line turns
+     # every wake off.
+     WORKER_WAKE_URL = "http://plotline-worker.flycast/"
 
    [http_service]
      internal_port = 8000
      force_https = true
-     # Sleeps when idle; Fly Proxy wakes it on the next request. The worker is
-     # deliberately excluded (fly.worker.toml): Fly only wakes machines on
-     # HTTP traffic, and Celery receives none.
+     # Sleeps when idle; Fly Proxy wakes it on the next request. The worker
+     # does not sleep (fly.worker.toml): the proxy would suspend it under a
+     # running job.
      auto_stop_machines = "suspend"
      auto_start_machines = true
      min_machines_running = 0

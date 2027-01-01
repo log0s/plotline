@@ -46,6 +46,9 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
+# Set, not defaulted: the compose api container carries the local worker's
+# address, and a test that dispatches must not send it a wake (SL-9).
+os.environ["WORKER_WAKE_URL"] = ""
 
 # ── In-memory SQLite engine ───────────────────────────────────────────────────
 

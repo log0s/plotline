@@ -29,6 +29,7 @@ from sqlalchemy.sql.elements import TextClause
 from app.config import get_settings
 from app.models.parcels import Parcel, TimelineRequest, TimelineRequestTask
 from app.redact import redact
+from app.services import worker_wake
 from app.services.admission import (
     STALE_INFLIGHT,
     WAIT_POLL_SECONDS,
@@ -587,6 +588,10 @@ def dispatch_timeline_task(db: Session, request: TimelineRequest) -> bool:
         return False
 
     logger.info("Timeline task dispatched", extra={"request_id": str(request.id)})
+    # After the publish and outside its error handler: the job is queued
+    # whether or not the wake works, so a wake can never mark it failed. The
+    # status route wakes again for a run that stays queued (SL-9).
+    worker_wake.wake_worker("dispatch")
     return True
 
 
