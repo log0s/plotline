@@ -16,6 +16,8 @@ via `backend/entrypoint.sh`. Lint with `make lint` (ruff + mypy) and the fronten
 npm scripts (eslint + prettier); no pre-commit hooks. CI
 (`.github/workflows/deploy.yml`) runs backend tests and deploys API, worker, and
 Titiler to Fly.io on push to main; the frontend deploys via Cloudflare Pages.
+The first push after a manual Deploy run deploys all three apps, whatever it
+changes.
 
 ## Code standards
 

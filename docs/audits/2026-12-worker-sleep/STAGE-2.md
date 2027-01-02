@@ -521,3 +521,49 @@ All four flagged choices stand, by the owner, 2027-01-02:
   machine had started (SL-16).
 - **A machine stopped for hours has still not been measured.** The longest
   here was 16 m 36 s, and its wake answered in 5.98 s.
+
+## Later (2027-01-02, second addition): a correction, the owner's calls, one more read
+
+**Correction: the push of `bdf45c0` was not a docs-only run.** The session that
+wrote the record above reported that the push "should not trigger a deploy",
+because it touched only `docs/` and `CLAUDE.md`. That was wrong, and the
+owner's reviewer read it the same way.
+
+- **What happened:** deploy #187 (run `53229784885`) deployed all three apps,
+  green in 3m 3s.
+- **Why:** the run before it was #186, the manual forced deploy of check 4.
+  The workflow takes its diff base only from a previous run that was a green
+  push. With no base it treats everything as changed. `deploy.yml` says so in
+  its header; the session did not read it before answering.
+- **The code is the same as `acfdd73`.** `bdf45c0` changed documents only.
+- **Production is on `bdf45c0`.** The API's health reads it, built
+  2027-01-02T01:32:58Z, and a Stapleton NAIP tile answered 200 (the owner's
+  reviewer, 01:34Z). The worker's image reads `GH_SHA=bdf45c0`
+  (`fly status --json`, 04:10Z).
+- **It started the sleeping worker once more**, as a deploy does: Fly's events
+  have `update` and `promote` with the machine `stopped` at 01:33:18, then
+  `start`, source `user`, at 01:33:22.
+- **CLAUDE.md's deploy paragraph now says it:** the first push after a manual
+  Deploy run deploys all three apps, whatever it changes.
+
+**One more read, 2027-01-02T04:10:02Z, nothing sent to the worker.**
+
+| | |
+|---|---|
+| State | `stopped`, `ready` reads `warning` |
+| `ready.` after deploy #187's start | 01:33:29.6, with `seconds_before_ready` 2.1 |
+| `Worker idle, stopping` | 01:43:29.9, which is 10 m 0.3 s after `ready.` |
+| Exit | Code 0 at 01:43:33.7; Fly's runner: `not restarting` |
+| Since | No event and no log line. Stopped for 2 h 26 m |
+
+That is the fifth stop since sleep went live, and the longest the machine has
+been seen stopped.
+
+**The owner's calls, 2027-01-02:**
+
+1. **SL-15: not built, accepted as it is.** A stop 9.5 to 10 minutes after
+   work ends loses nothing, and CLAUDE.md says 9.5 to 10.
+2. **SL-16: stays open, as low.** Seen once, both wakes answered 200, and
+   nothing waits on either.
+3. **The health-check error lines at every stop and boot:** noted in SL-14,
+   nothing to do.
