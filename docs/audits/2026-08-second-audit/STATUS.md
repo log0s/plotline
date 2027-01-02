@@ -1282,6 +1282,9 @@ or the old `COPY --from=<image>` form).
   A one-time, read-only Claude cloud task (`trig_017hh6zrm2dzS9VHyxaLhUnR`)
   runs the check at 2027-01-08 16:00Z and reports a verdict. It doesn't
   write here: whoever reads its result records it next to the prediction.
+  *Later (2027-01-01), a note and not a score: #30, opened 2026-12-28,
+  moves only the `python:3.12-slim` digest (`5b5fe805…` → `df5f432e…`). The
+  minor/major ignore does not block digest refreshes.*
 
 ### Dependabot backend security PRs (2026-12-11)
 
@@ -1491,6 +1494,36 @@ maplibre 4/5 and vite 5/6.
     `88dcdb7b81748a12` are new; the other four are unchanged.
   - The primary-wins fix is **deployed**. The Navy Yard black corner
     is still open.
+
+### Dependabot PRs #30–#32 (2027-01-01)
+
+Report: `../2027-01-dependabot/REPORT.md`. **All three merged by Ryan on
+2027-01-02 (UTC), and #30 is deployed.** #32 is ws 8.23.4 (`cd3c428`) and
+#31 is minimatch 11.0.31 (`8a87d7b`), both dev-only with a byte-identical
+bundle. #30 (`b64b746`) is the `python:3.12-slim` digest with Debian
+security updates. Before the merge, with all three on `c1846d4`, 1373
+backend tests passed inside the new image, and frontend tests, lint,
+typecheck and build passed.
+
+- **Deployed:** run #191 (`53265405901`) is green. Both build logs name
+  `df5f432e…`, and 1373 tests passed. At 07:23Z the API's `/health` and
+  `GH_SHA` on both apps read `b64b746`, and the worker's `ready` check
+  passed. Titiler was not deployed.
+- **Alerts:** the ws and minimatch alerts (#126–#131) are `fixed`. Pillow
+  #123 is the only one open.
+- **Discovered: two dev-only advisories with no GitHub alert and no PR.**
+  `npm audit --omit=dev` reports 0.
+  - **Open:** parse5 7.3.0 (GHSA-wp8c-jm64-5g84, high), through jsdom 25.
+    It parses only our own test markup. The fix is jsdom 29, a major
+    version.
+  - **Fixed in the same commit as this line, 2027-01-02, not deployed as
+    written:** semver 6.3.1 → 6.3.2 under @babel/core
+    (GHSA-rfgr-cjwv-66j6, medium). One lockfile entry; frontend checks pass
+    and the bundle is byte-identical.
+- **Discovered: minimatch 11.0.25 to 11.0.31 can merge patterns wrongly**
+  (upstream #371, fixed in 11.0.32). Not reachable while
+  `frontend/eslint.config.js` uses `parserOptions.project`; it would be
+  under `projectService` with `allowDefaultProject`.
 
 ## Sleep: suspend and single machines (2026-12-11)
 
