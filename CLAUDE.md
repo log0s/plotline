@@ -110,8 +110,8 @@ Production is read-only from any session, and reads go through Fly:
   `fly machine start <id> -a plotline-worker` on a stopped machine instead; a
   session may not run `fly machine`.
   - Once a command is running, the worker does not stop under it, attached or
-    detached, and it stays up 10 minutes after a process it has seen end (it
-    looks every 30 s). No keep-alive is needed.
+    detached, and it stays up 9.5 to 10 minutes after a process it has seen
+    end (it looks every 30 s; SL-15). No keep-alive is needed.
   - Each visit costs those 10 minutes of machine time. Do not wake the worker
     for a read the API machine can answer.
   - `fly image show` and `fly status` read a stopped machine without starting

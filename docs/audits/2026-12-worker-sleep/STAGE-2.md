@@ -373,3 +373,151 @@ private address and nothing else.
 
 Not run: anything on Fly that changes state, the frontend suite (no frontend
 change), and the owner's six checks.
+
+## Later (2027-01-02): deployed, and the six checks passed
+
+Added after the fact. Everything above is as it was written on 2027-01-01.
+Times are UTC; the deploy was late on 2027-01-01 and the checks ran into
+2027-01-02.
+
+**Deployed as `acfdd73`**, deploy #185 (run `53218301854`), green in 2m 40s:
+`test`, `deploy-api`, `deploy-worker` and `deploy-titiler`. The API's health
+reads `acfdd73`, built 2027-01-01T23:47:49Z (the owner's reviewer, 23:49Z).
+The worker's image reads `GH_SHA=acfdd73` (`fly status --json`, 23:59Z). **The
+worker sleeps.**
+
+### The three claims that were unproven
+
+| Claim | Now | Seen in |
+|---|---|---|
+| A worker that exits with code 0 by itself stays stopped | **Holds** | Four stops. After each, Fly's runner logged `machine exited with exit code 0, not restarting`. |
+| The worker's deploy token may run `flyctl machine start` | **Holds** | Deploy #186: `857274c1e0ee68 has been started`. Fly's event: `start`, `starting`, source `user`. |
+| `flyctl status --json` reports the check as `checks[].name == "ready"`, `status == "passing"` | **Holds** | The step passed on it in #185 and #186. A stopped machine reads `warning`, "the machine hasn't started". |
+
+### The checks
+
+| # | Check | Result | When |
+|---|---|---|---|
+| 1 | The run is green | **Passed.** Last step: `ready on acfdd73…: 857274c1e0ee68`, no start attempt. The worker was running, so `flyctl deploy` restarted it and waited on `ready` itself | #185, 23:45:56 to 23:48:36 |
+| 2 | Stops by itself with exit code 0 and stays stopped | **Passed.** Four stops, table below. Two clean reads 15 minutes after a stop | 23:58:30 to 01:26:26 |
+| 3 | A new address wakes it | **Passed.** Run `5fe1369d`; the first task started 8.2 s after `created_at` | 00:02:17 |
+| 4 | A deploy that begins with the machine stopped ends green | **Passed.** #186, a forced manual run, green in 2m 47s. It started the machine and read it ready 13 s later | 00:15:34 to 00:18:21 |
+| 5 | A script over `fly ssh` is not cut off | **Passed.** `sleep 900` ran all 905 s and returned 0; the worker stopped 9 m 53 s after it ended | 00:44:49 to 01:10:05 |
+| 6 | Still private | **Passed.** One address, `fdaa:58:2ead:0:1::3`, `private ingress`. From outside, `plotline-worker.fly.dev` and `plotline-worker.flycast` do not resolve | 23:59:46, 01:26:26 |
+
+Checks 1, 3 and 4 were run by the owner and the owner's reviewer. Checks 2, 5
+and 6 were run by a session, read-only except for check 5's wake.
+
+### Check 2: the four stops
+
+| | Up because | `ready.` | `Worker idle, stopping` | Machine's exit | Slept until |
+|---|---|---|---|---|---|
+| 1 | Deploy #185 | 23:48:27.2 | 23:58:27.5 | 23:58:30.5 | 00:02:17, check 3's search: 3 m 47 s |
+| 2 | Check 3's search | 00:02:24.6 | 00:12:55.0 | 00:12:58 | 00:18:06, check 4's deploy: 5 m 8 s |
+| 3 | Deploy #186 | 00:18:14.2 | 00:28:14.6 | 00:28:18 | 00:44:54, check 5's wake: 16 m 36 s |
+| 4 | Check 5 | 00:45:01.7 | 01:10:02.3 | 01:10:05.4 | Still stopped at the last read, 16 m 21 s later |
+
+- **Each exit had code 0**: `Main child exited normally with code: 0`, then
+  the runner's `machine exited with exit code 0, not restarting`.
+- **Every start has a known cause.** Fly's events name the proxy for check 3
+  and check 5 and `user` for check 4; the API's log has the search, and run
+  #186 has the start. Nothing started the machine by itself.
+- **The reads.** 23:59:32: stopped, 1 m after stop 1. 00:15:02: stopped after
+  stop 2; stop 1's sleep had been ended by check 3. 00:29:25: stopped after
+  stop 3; stop 2's sleep had been ended by check 4. **00:44:39: stopped,
+  16 m 21 s after stop 3, no event and no log line since.**
+  **01:26:26: stopped,
+  16 m 21 s after stop 4, no event and no log line since.**
+- **Stops 1 and 3 came 10 m 0.3 s after `ready.`**, with no work and no wake
+  in between.
+
+### Check 3: what the logs add
+
+The owner's reviewer entered a new address in one go, with no autocomplete.
+Parcel `8d9f2fb0`, run `5fe1369d`. The reviewer's numbers, from `created_at`:
+first task started 8.2 s, first images 11.3 s, finished 64.1 s, of which
+`usgs_topo` took 63.9 s. On the page, from Enter: geocode answer 2.5 s, first
+cards 12.9 s, complete 66.5 s.
+
+| Wake line in the API's log | Sent | Answered |
+|---|---|---|
+| `reason=search status=200 elapsed_ms=5699` | 00:02:17.164, 2 ms after `Geocode request received` | 00:02:22.863 |
+| `reason=dispatch status=200 elapsed_ms=11358` | 00:02:19.326, with `Timeline task dispatched` | 00:02:30.685 |
+| `reason=dispatch_again status=200 elapsed_ms=20` | 00:02:40.687, 10.0 s after the first was answered | 00:02:40.707 |
+
+- **The search wake went out 2.16 s before the dispatch.** That is what the
+  wake at the start of a search bought this run.
+- **Boot:** Firecracker's line 00:02:17.478, `ready.` 00:02:24.595, so 7.1 s.
+  The listener was up 2.2 s before `ready.`. The task was received 58 ms
+  after `ready.`, 5.3 s after its dispatch.
+- **The machine had been stopped for 3 m 47 s.**
+- The reviewer gives 00:02:10 for the search; the API's log has the request
+  at 00:02:17.16.
+- Against stage 1's pasted search: first task 8.2 s against 9.7 s, first
+  images 11.3 s against 13.2 s. One run each.
+
+### Check 4: what the run shows
+
+Deploy #186 (run `53221580011`), `workflow_dispatch` with `force_deploy`. The
+machine had been stopped since 00:12:58.
+
+    00:18:05.88  attempt 1: starting 857274c1e0ee68
+    00:18:07.84  857274c1e0ee68 has been started
+    00:18:08.12  attempt 1: no ready worker on acfdd73…
+    00:18:13.63  attempt 2: no ready worker on acfdd73…
+    00:18:19.11  ready on acfdd73…: 857274c1e0ee68
+
+Fly's events: `update` and `promote` with the machine `stopped` at 00:18:02,
+then `start`, source `user`, at 00:18:06. The worker logged `ready.` at
+00:18:14.2 and stopped itself 10 minutes later.
+
+### Check 5: the script
+
+| Time | What |
+|---|---|
+| 00:44:49 | `curl …/api/v1/health`: `acfdd73` |
+| 00:44:52 | From the API machine, `curl http://plotline-worker.flycast/`: `200` in 5.98 s. The worker had been stopped 16 m 36 s |
+| 00:44:54 | Fly's event: `start`, source `proxy`. `ready.` at 00:45:01.7, 6.9 s after Firecracker's line |
+| 00:45:04 | `fly ssh console -a plotline-worker -C "sleep 900"` begins |
+| 00:45:31 | Worker: `Idle exit held`, `held_by="another process: sleep 900"` |
+| 00:58:32 | Read: `started`, `ready` passing. 13 m 30 s after `ready.`, past the idle period |
+| 01:00:09 | The ssh command returns, exit code 0, after 905 s |
+| 01:10:02 | Worker: `Worker idle, stopping`, 9 m 53 s after the script ended |
+| 01:10:05 | Exit code 0, `not restarting` |
+
+### The owner's calls
+
+All four flagged choices stand, by the owner, 2027-01-02:
+
+1. The wake at the start of a search (`a873de8`).
+2. CLAUDE.md lets a session wake the worker from the API machine.
+3. The `ready` health check.
+4. Titiler redeployed for a comment. Accepted because its image is pinned by
+   digest. A Stapleton NAIP tile answered 200 after the restart.
+
+### Found during the checks, not fixed
+
+- **The idle period runs from the last look that saw the work, not from its
+  end** (SL-15). Stop 2 came 9 m 33 s after its task ended, and stop 4 came
+  9 m 53 s after the script ended. The worker looks every 30 s and stamps the
+  time when it sees work, so a stop comes 9.5 to 10 minutes after work ends,
+  and 10 to 10.5 minutes after a wake. Section 5 above says "10 to 11 minutes
+  after its last work"; that is wrong by up to 90 s. Nothing is lost by it:
+  the worker never stops with work in hand.
+- **Section 5's check 2 expects a `Warm shutdown` line. There is none.**
+  Celery prints that from its signal handler, and the idle exit sends no
+  signal. What shows the stop is `Worker idle, stopping`, then
+  `Main child exited normally with code: 0` about 3 s later.
+- **Fly logs `Health check 'ready' … has failed` as an error at every stop
+  and in the first seconds of every boot.** Expected: the listener is not up
+  for the first 4 to 5 s, and a stopped machine answers nothing. Nothing acts
+  on it. It is noise for anyone reading the log (SL-14).
+- **One dispatch wake took 11.4 s** (check 3), while the search wake in
+  flight beside it took 5.7 s. Both were 200 and nothing waited on either.
+  Not explained. The listener answers one connection at a time and drops a
+  silent one only after 5 s, so a held connection would delay the next; the
+  proxy's own retry timing for a second request during a start is the other
+  candidate. A wake held past 20 s would be logged as failed though the
+  machine had started (SL-16).
+- **A machine stopped for hours has still not been measured.** The longest
+  here was 16 m 36 s, and its wake answered in 5.98 s.
