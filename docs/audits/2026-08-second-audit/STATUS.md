@@ -1304,6 +1304,15 @@ production API, Planetary Computer and the Census geocoder. **Deployed
   `test` job gates the deploy jobs, so untested code doesn't reach Fly,
   but it does reach `main`. Open: a `pull_request` trigger for `test` is
   Ryan's call.
+  *Later (2027-01-02): **resolved, in the commit that carries this line; not
+  pushed as written.** On Ryan's go-ahead, `.github/workflows/pr-tests.yml`
+  runs deploy.yml's `test` and `test-frontend` on every pull request. It is
+  a separate file because a `pull_request` trigger in `deploy.yml` would let
+  a waiting PR run cancel a waiting deploy, and would hide the last green
+  push from `changes`, so the next push would deploy every app.
+  `test_workflow_pins.py` pins both points and fails if the copied steps
+  drift. **Not covered:** the image `Dockerfile.fly` builds, so a base-image
+  PR is still not tested on its new base.*
 - **Discovered: lockfile revision churn.** Dependabot's uv 0.13.7 writes
   `revision = 5`; uv 0.11.33 accepts it with `--locked`/`--frozen`
   (checked) but writes 3. The header changes back and forth; harmless.

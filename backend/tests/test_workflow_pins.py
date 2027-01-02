@@ -682,6 +682,45 @@ def test_changes_steps_are_wired_to_what_the_tests_above_gave_them() -> None:
     assert "github.event.before" not in text
 
 
+_PR_TESTS = _WORKFLOWS / "pr-tests.yml"
+
+
+def _triggers(text: str) -> set[str]:
+    block = re.search(r"^on:\n((?:  .*\n|\n)+)", text, re.M)
+    assert block, "no on: block"
+    return set(re.findall(r"^  (\w+):", block.group(1), re.M))
+
+
+def _without_comments(text: str) -> list[str]:
+    return [
+        s for line in text.splitlines() if (s := line.rstrip()) and not s.lstrip().startswith("#")
+    ]
+
+
+def _services(text: str, job: str) -> list[str]:
+    block = re.search(r"^    services:\n((?:      .*\n)+)", _job_header(text, job), re.M)
+    return _without_comments(block.group(1)) if block else []
+
+
+@pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
+def test_pull_requests_never_start_a_deploy_run() -> None:
+    """A PR run in deploy.yml could cancel a waiting deploy, and hides the last green push."""
+    assert _triggers(_DEPLOY.read_text()) == {"push", "workflow_dispatch"}
+    assert _triggers(_PR_TESTS.read_text()) == {"pull_request"}
+    assert not re.search(r"\$\{\{[^}]*\bsecrets\b", _PR_TESTS.read_text())
+
+
+@pytest.mark.skipif(not _WORKFLOWS.exists(), reason=f"{_WORKFLOWS} not present")
+@pytest.mark.parametrize("job", ["test", "test-frontend"])
+def test_pull_requests_run_the_tests_a_deploy_runs(job: str) -> None:
+    deploy, pr = _DEPLOY.read_text(), _PR_TESTS.read_text()
+    steps = _without_comments("".join(_steps_by_job(pr)[job]))
+    assert steps
+    assert steps == _without_comments("".join(_steps_by_job(deploy)[job]))
+    assert _services(pr, job) == _services(deploy, job)
+    assert not re.search(r"^    if:", _job_header(pr, job), re.M)
+
+
 _DOCKERFILE_FLY = Path(__file__).resolve().parents[2] / "Dockerfile.fly"
 _FROM = re.compile(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
 _COPY_FROM = re.compile(r"^COPY\s+--from=(\S+)", re.M | re.I)
