@@ -73,3 +73,10 @@ fixed.
 before and after: `npm ci`, signatures, typecheck, lint, tests (123 passed,
 1 expected fail) and build pass, and the bundle is byte-identical. parse5
 is still open and is the only advisory `npm audit` reports.
+
+**Later (2027-01-02):** parse5 is fixed by jsdom 25.0.1 → 29.1.1, the newest
+major that still runs on Node 20. 60 lockfile entries change, all dev-only;
+ws leaves the tree. Typecheck, lint, build and three test runs (123 passed,
+1 expected fail) pass with no test edits, the bundle is byte-identical, and
+`npm audit` reports 0. Pull requests are now tested before the merge, by
+`.github/workflows/pr-tests.yml`.

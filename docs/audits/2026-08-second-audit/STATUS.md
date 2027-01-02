@@ -1522,13 +1522,14 @@ typecheck and build passed.
   #123 is the only one open.
 - **Discovered: two dev-only advisories with no GitHub alert and no PR.**
   `npm audit --omit=dev` reports 0.
-  - **Open:** parse5 7.3.0 (GHSA-wp8c-jm64-5g84, high), through jsdom 25.
-    It parses only our own test markup. The fix is jsdom 29, a major
-    version.
-  - **Fixed in the same commit as this line, 2027-01-02, not deployed as
-    written:** semver 6.3.1 → 6.3.2 under @babel/core
-    (GHSA-rfgr-cjwv-66j6, medium). One lockfile entry; frontend checks pass
-    and the bundle is byte-identical.
+  - **Resolved in the commit that carries this line, 2027-01-02; not pushed
+    as written:** parse5 7.3.0 → 8.1.1 (GHSA-wp8c-jm64-5g84, high), by
+    jsdom 25.0.1 → 29.1.1. Test setup only: no shipped package changes, and
+    the bundle is byte-identical. `npm audit` reports 0, dev included.
+    jsdom 30 and later need Node 22, and CI and `.nvmrc` are on 20.
+  - **Resolved:** `ede3545`, 2027-01-02. semver 6.3.1 → 6.3.2 under
+    @babel/core (GHSA-rfgr-cjwv-66j6, medium). One lockfile entry; the
+    bundle is byte-identical.
 - **Discovered: minimatch 11.0.25 to 11.0.31 can merge patterns wrongly**
   (upstream #371, fixed in 11.0.32). Not reachable while
   `frontend/eslint.config.js` uses `parserOptions.project`; it would be
