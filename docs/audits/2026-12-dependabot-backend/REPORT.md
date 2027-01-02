@@ -47,6 +47,7 @@ Every package entry is identical to its PR's. Not pushed.
    Pages. Merging a backend PR from the GitHub UI deploys code no test
    has run against. That's not a defect in the PRs; it is how the
    workflow is built. Recorded in STATUS.md.
+   **Resolved:** `bbab6f6`, 2027-01-02 (`pr-tests.yml`).
 2. **Lockfile revision.** Dependabot's uv is 0.13.7 and writes `revision
    = 5`; uv 0.11.33 writes `revision = 3`. Checked: uv 0.11.33 accepts a
    revision-5 lock under `uv lock --locked` and `uv export --frozen`, so

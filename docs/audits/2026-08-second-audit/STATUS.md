@@ -1304,8 +1304,8 @@ production API, Planetary Computer and the Census geocoder. **Deployed
   `test` job gates the deploy jobs, so untested code doesn't reach Fly,
   but it does reach `main`. Open: a `pull_request` trigger for `test` is
   Ryan's call.
-  *Later (2027-01-02): **resolved, in the commit that carries this line; not
-  pushed as written.** On Ryan's go-ahead, `.github/workflows/pr-tests.yml`
+  *Later (2027-01-02): **resolved in `bbab6f6`; committed, not pushed as
+  written.** On Ryan's go-ahead, `.github/workflows/pr-tests.yml`
   runs deploy.yml's `test` and `test-frontend` on every pull request. It is
   a separate file because a `pull_request` trigger in `deploy.yml` would let
   a waiting PR run cancel a waiting deploy, and would hide the last green
@@ -1522,8 +1522,8 @@ typecheck and build passed.
   #123 is the only one open.
 - **Discovered: two dev-only advisories with no GitHub alert and no PR.**
   `npm audit --omit=dev` reports 0.
-  - **Resolved in the commit that carries this line, 2027-01-02; not pushed
-    as written:** parse5 7.3.0 → 8.1.1 (GHSA-wp8c-jm64-5g84, high), by
+  - **Resolved:** `9c7374d`, 2027-01-02; committed, not pushed as written.
+    parse5 7.3.0 → 8.1.1 (GHSA-wp8c-jm64-5g84, high), by
     jsdom 25.0.1 → 29.1.1. Test setup only: no shipped package changes, and
     the bundle is byte-identical. `npm audit` reports 0, dev included.
     jsdom 30 and later need Node 22, and CI and `.nvmrc` are on 20.
